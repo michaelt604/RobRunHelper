@@ -157,7 +157,7 @@ fn write_png(path: &std::path::Path, w: i32, h: i32, bgrx: &[u8]) -> Result<(), 
     enc.set_depth(png::BitDepth::Eight);
     enc.set_compression(png::Compression::Fast);
     let mut writer = enc.write_header()?;
-    let rgb: Vec<u8> = bgrx.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let rgb: Vec<u8> = bgrx.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
     writer.write_image_data(&rgb)?;
     Ok(())
 }
