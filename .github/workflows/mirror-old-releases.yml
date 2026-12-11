@@ -1,0 +1,39 @@
+name: Mirror to the old releases repository
+
+# Copies installed before the move (0.1.4 and older) look for updates in
+# michaelt604/rob-run-helper-releases first. When a release here is published,
+# this copies its latest.json (which points at the installer here) and the
+# installer into a release there, so those copies keep updating.
+#
+# Needs the secret OLD_RELEASES_TOKEN: a fine-grained personal access token
+# with "Contents: read and write" on rob-run-helper-releases only. Without it
+# the job says so and stops; the copy can then be made by hand with
+# `gh release create <tag> --repo michaelt604/rob-run-helper-releases latest.json <installer>`.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Copy the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OLD_TOKEN: ${{ secrets.OLD_RELEASES_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -z "$OLD_TOKEN" ]; then
+            echo "::warning::OLD_RELEASES_TOKEN is not set; copy latest.json to rob-run-helper-releases by hand"
+            exit 0
+          fi
+          mkdir files && cd files
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'latest.json' --pattern '*-setup.exe' --pattern '*-setup.exe.sig'
+          GH_TOKEN="$OLD_TOKEN" gh release create "$TAG" --repo michaelt604/rob-run-helper-releases \
+            --title "Rob Run Helper $TAG" \
+            --notes "This download has moved to https://github.com/$GITHUB_REPOSITORY/releases. Installed copies update by themselves." \
+            ./*

@@ -1,0 +1,8 @@
+# The workflows pin every action to an exact commit. This opens a pull request
+# when one of them has a newer version, so the pins do not go stale.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

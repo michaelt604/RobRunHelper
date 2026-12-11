@@ -1,0 +1,752 @@
+[
+ {
+  "tier": "basic",
+  "items": [
+   {
+    "id": "alcohol_box_1",
+    "name": "Alcohol",
+    "qty": 10
+   },
+   {
+    "id": "alcohol_1",
+    "name": "Black Pirate Bottle",
+    "qty": 1
+   },
+   {
+    "id": "alcohol_8",
+    "name": "Severka Bottle",
+    "qty": 1
+   },
+   {
+    "id": "alcohol_4",
+    "name": "Happy Forester Bottle",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "basic",
+  "items": [
+   {
+    "id": "car_spare_parts_1",
+    "name": "Car Parts",
+    "qty": 10
+   },
+   {
+    "id": "car_parts_6",
+    "name": "Spark Plugs",
+    "qty": 1
+   },
+   {
+    "id": "car_parts_2",
+    "name": "Car Headlight",
+    "qty": 1
+   },
+   {
+    "id": "car_parts_4",
+    "name": "DW-04",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "basic",
+  "items": [
+   {
+    "id": "equip_carbine_1",
+    "name": "Carabiner Set",
+    "qty": 10
+   },
+   {
+    "id": "equipment_4",
+    "name": "Field Ration",
+    "qty": 1
+   },
+   {
+    "id": "equipment_1",
+    "name": "Laser Rangefinder",
+    "qty": 1
+   },
+   {
+    "id": "equipment_2",
+    "name": "Binoculars",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "basic",
+  "items": [
+   {
+    "id": "weaponparts_box_1",
+    "name": "Weapon Parts",
+    "qty": 10
+   },
+   {
+    "id": "weapon_cleaning_1",
+    "name": "Gun Cleaning Kit",
+    "qty": 1
+   },
+   {
+    "id": "gun_grease_1",
+    "name": "Gun Grease",
+    "qty": 1
+   },
+   {
+    "id": "gunpowder_1",
+    "name": "Basic Gunpowder Kit",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "basic",
+  "items": [
+   {
+    "id": "jewelry_pouch_1",
+    "name": "Costume Jewelry",
+    "qty": 10
+   },
+   {
+    "id": "earrings_3",
+    "name": "SUGI Earrings",
+    "qty": 1
+   },
+   {
+    "id": "watch_1",
+    "name": "PEGIUET Watch",
+    "qty": 1
+   },
+   {
+    "id": "necklace_5",
+    "name": "CHIPARDI Necklace",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "basic",
+  "items": [
+   {
+    "id": "pharma_pack_1",
+    "name": "Medications",
+    "qty": 10
+   },
+   {
+    "id": "vial_1",
+    "name": "Vial With Supplements",
+    "qty": 1
+   },
+   {
+    "id": "vial_3",
+    "name": "Vial With Vaccine",
+    "qty": 1
+   },
+   {
+    "id": "pharma_tools_6",
+    "name": "Ophthalmoscope",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "basic",
+  "items": [
+   {
+    "id": "electronics_box_1",
+    "name": "Electronics",
+    "qty": 10
+   },
+   {
+    "id": "laptop_1",
+    "name": "AIR-P Laptop",
+    "qty": 1
+   },
+   {
+    "id": "phone_1",
+    "name": "G-FLOW Smartphone",
+    "qty": 1
+   },
+   {
+    "id": "headphones_1",
+    "name": "AIRHEADS Headphones",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "additional",
+  "items": [
+   {
+    "id": "alcohol_box_1",
+    "name": "Alcohol",
+    "qty": 10
+   },
+   {
+    "id": "alcohol_7",
+    "name": "Fine Wine Bottle",
+    "qty": 1
+   },
+   {
+    "id": "alcohol_3",
+    "name": "Diamond Breeze Bottle",
+    "qty": 1
+   },
+   {
+    "id": "alcohol_9",
+    "name": "Omega Bottle",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "additional",
+  "items": [
+   {
+    "id": "car_spare_parts_1",
+    "name": "Car Parts",
+    "qty": 10
+   },
+   {
+    "id": "car_device_2",
+    "name": "Cheap Car Stereo",
+    "qty": 1
+   },
+   {
+    "id": "car_device_1",
+    "name": "Affordable Dashcam",
+    "qty": 1
+   },
+   {
+    "id": "car_trinket_1",
+    "name": "Hanging Dice",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "additional",
+  "items": [
+   {
+    "id": "equip_carbine_1",
+    "name": "Carabiner Set",
+    "qty": 10
+   },
+   {
+    "id": "burner_1",
+    "name": "Camping Stove",
+    "qty": 1
+   },
+   {
+    "id": "lighter_1",
+    "name": "Snap-Snap Lighter",
+    "qty": 1
+   },
+   {
+    "id": "equip_carbine_2",
+    "name": "Steel Carabiner",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "additional",
+  "items": [
+   {
+    "id": "weaponparts_box_1",
+    "name": "Weapon Parts",
+    "qty": 10
+   },
+   {
+    "id": "weapon_trinket_1",
+    "name": "Gyroscope",
+    "qty": 1
+   },
+   {
+    "id": "weapon_trinket_4",
+    "name": "Modern Compass",
+    "qty": 1
+   },
+   {
+    "id": "blade_1",
+    "name": "Imperial Collectible Knife",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "additional",
+  "items": [
+   {
+    "id": "jewelry_pouch_1",
+    "name": "Costume Jewelry",
+    "qty": 10
+   },
+   {
+    "id": "earrings_4",
+    "name": "MAFFI Earrings",
+    "qty": 1
+   },
+   {
+    "id": "ring_1",
+    "name": "ALON GIA Ring",
+    "qty": 1
+   },
+   {
+    "id": "necklace_1",
+    "name": "ALON GIA Necklace",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "additional",
+  "items": [
+   {
+    "id": "pharma_pack_1",
+    "name": "Medications",
+    "qty": 10
+   },
+   {
+    "id": "pharma_tools_1",
+    "name": "Thermometer",
+    "qty": 1
+   },
+   {
+    "id": "vial_7",
+    "name": "Vial With Illegal Drug",
+    "qty": 1
+   },
+   {
+    "id": "condoms_1",
+    "name": "Burex Condoms",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "additional",
+  "items": [
+   {
+    "id": "electronics_box_1",
+    "name": "Electronics",
+    "qty": 10
+   },
+   {
+    "id": "console_1",
+    "name": "Key-Ten-Do Console",
+    "qty": 1
+   },
+   {
+    "id": "headphones_2",
+    "name": "MS MIC Headphones",
+    "qty": 1
+   },
+   {
+    "id": "phone_2",
+    "name": "D-MAX Smartphone",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "toy_3",
+    "name": "CollectiToy #3 Figure",
+    "qty": 1
+   },
+   {
+    "id": "cigar_2",
+    "name": "Old Huba Cigars",
+    "qty": 1
+   },
+   {
+    "id": "poker_cards_2",
+    "name": "Mystic Card Chronicles Deck",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "alcohol_6",
+    "name": "Eclipse Bottle",
+    "qty": 1
+   },
+   {
+    "id": "watch_6",
+    "name": "PENARAI Watch",
+    "qty": 1
+   },
+   {
+    "id": "necklace_4",
+    "name": "REFIER Necklace",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "blade_4",
+    "name": "Cyber Collectible Knife",
+    "qty": 1
+   },
+   {
+    "id": "gunpowder_2",
+    "name": "Standard Gunpowder Kit",
+    "qty": 1
+   },
+   {
+    "id": "equip_carbine_3",
+    "name": "Reinforced Carabiner",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "car_parts_5",
+    "name": "Steering Wheel",
+    "qty": 1
+   },
+   {
+    "id": "car_device_3",
+    "name": "Dashcam",
+    "qty": 1
+   },
+   {
+    "id": "laptop_3",
+    "name": "HUBRID Laptop",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "antique_1",
+    "name": "Deity Statue",
+    "qty": 1
+   },
+   {
+    "id": "vial_2",
+    "name": "Vial With Liquid",
+    "qty": 1
+   },
+   {
+    "id": "pharma_tools_3",
+    "name": "Glucometer",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "console_3",
+    "name": "ZTX Console",
+    "qty": 1
+   },
+   {
+    "id": "headphones_3",
+    "name": "DS MAX Headphones",
+    "qty": 1
+   },
+   {
+    "id": "ring_5",
+    "name": "MAFFI Ring",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "comics_3",
+    "name": "DIGITAL SOUL Comic Book",
+    "qty": 1
+   },
+   {
+    "id": "perfume_4",
+    "name": "LACROCAS Perfume",
+    "qty": 1
+   },
+   {
+    "id": "condoms_3",
+    "name": "Zipit Condoms",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "antique_1",
+    "name": "Deity Statue",
+    "qty": 1
+   },
+   {
+    "id": "car_trinket_3",
+    "name": "Car Perfume",
+    "qty": 1
+   },
+   {
+    "id": "car_trinket_4",
+    "name": "Racer Keychain",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "alcohol_10",
+    "name": "Old Pocket Bottle",
+    "qty": 4
+   },
+   {
+    "id": "equipment_10",
+    "name": "Premium Multitool",
+    "qty": 1
+   },
+   {
+    "id": "lighter_3",
+    "name": "RedOlive Lighter",
+    "qty": 2
+   }
+  ]
+ },
+ {
+  "tier": "special",
+  "items": [
+   {
+    "id": "weapon_cleaning_2",
+    "name": "Professional Gun Cleaning Kit",
+    "qty": 1
+   },
+   {
+    "id": "gun_grease_2",
+    "name": "Professional Gun Grease",
+    "qty": 1
+   },
+   {
+    "id": "weapon_trinket_2",
+    "name": "Ballistic Chronograph",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "blade_5",
+    "name": "Nightfall Collectible Knife",
+    "qty": 1
+   },
+   {
+    "id": "lighter_5",
+    "name": "SkyDragon Lighter",
+    "qty": 1
+   },
+   {
+    "id": "perfume_5",
+    "name": "DUCHEE Perfume",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "laptop_4",
+    "name": "PD STATION Laptop",
+    "qty": 1
+   },
+   {
+    "id": "car_trinket_5",
+    "name": "Pit Bull Bobblehead",
+    "qty": 1
+   },
+   {
+    "id": "ring_6",
+    "name": "PRIDE Ring",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "burner_3",
+    "name": "High-precision Stove",
+    "qty": 1
+   },
+   {
+    "id": "poker_cards_5",
+    "name": "Joker's Choice Deck",
+    "qty": 1
+   },
+   {
+    "id": "gunpowder_3",
+    "name": "Refined Gunpowder Kit",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "car_parts_8",
+    "name": "Premium Car Compressor",
+    "qty": 1
+   },
+   {
+    "id": "phone_5",
+    "name": "Tuver Phone",
+    "qty": 1
+   },
+   {
+    "id": "equipment_7",
+    "name": "Modern Tactical Binoculars",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "alcohol_12",
+    "name": "Krystal Authority Bottle",
+    "qty": 1
+   },
+   {
+    "id": "watch_5",
+    "name": "POLEX Watch",
+    "qty": 1
+   },
+   {
+    "id": "condoms_5",
+    "name": "Playgirl Condoms",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "headphones_5",
+    "name": "Beat Head Headphones",
+    "qty": 1
+   },
+   {
+    "id": "equip_carbine_4",
+    "name": "Tactical Carabiner",
+    "qty": 1
+   },
+   {
+    "id": "weapon_trinket_3",
+    "name": "Drone Controller",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "comics_5",
+    "name": "MASK Comic Book",
+    "qty": 1
+   },
+   {
+    "id": "necklace_6",
+    "name": "PENARAI Necklace",
+    "qty": 1
+   },
+   {
+    "id": "car_parts_1",
+    "name": "Royal Motors Emblem",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "journal_5",
+    "name": "OPALINE Magazine",
+    "qty": 1
+   },
+   {
+    "id": "earrings_2",
+    "name": "AMINA Earrings",
+    "qty": 1
+   },
+   {
+    "id": "vial_5",
+    "name": "Cosmetic Ampule",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "pharma_tools_5",
+    "name": "Dental Loupes",
+    "qty": 1
+   },
+   {
+    "id": "gun_grease_3",
+    "name": "Synthetic Gun Grease",
+    "qty": 1
+   },
+   {
+    "id": "equipment_11",
+    "name": "Collectible Multitool",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "tier": "top",
+  "items": [
+   {
+    "id": "toy_5",
+    "name": "CollectiToy x TA",
+    "qty": 1
+   },
+   {
+    "id": "car_device_5",
+    "name": "Premium Dashcam",
+    "qty": 1
+   },
+   {
+    "id": "baseball_card_1",
+    "name": "Eason McKinley Card",
+    "qty": 1
+   }
+  ]
+ }
+]

@@ -1,0 +1,72 @@
+name: Release
+
+# Pushing a tag like v0.1.0 builds the Windows installer, signs the update
+# package and attaches both to a draft release in this repository. Publishing
+# the draft is what makes installed copies update themselves.
+#
+# Needs one repository secret: TAURI_SIGNING_PRIVATE_KEY, the updater key that
+# matches the public key in src-tauri/tauri.conf.json.
+
+# Every action is pinned to an exact commit and nothing is restored from a
+# build cache, so only known code runs next to the signing key.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    # Writing the draft release is the only write this workflow makes.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # A release is only ever built from code that is on main.
+      - name: Check the tag is on main
+        shell: bash
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Rob Run Helper ${{ github.ref_name }}
+          releaseDraft: true
+          # Shown on the release page. Friends land here, so it says how to install.
+          releaseBody: |
+            A small helper for Rob Run on Windows. It boxes the items you need for collection sets and keeps your grow and lab timers on screen. It only reads the screen and the game's log; it never touches the game.
+
+            ## Install
+
+            1. Under **Assets** below, download the file ending in **`-setup.exe`** and run it.
+            2. Windows may say "Windows protected your PC" because the installer is not signed yet. Click **More info**, then **Run anyway**.
+            3. That's it. The app sits in the tray, next to the clock. Click its icon to open the window.
+
+            Already have it? You do not need to download anything: the app updates itself when it starts.
+
+            Play in **windowed or borderless** mode. Nothing can draw over exclusive fullscreen.
+
+            ## What it does
+
+            - **Collection highlights.** Open your bag or a container and collection items get a thin box in their rarity colour. Pick which rarities to show on the Collections tab.
+            - **Timers.** Grow room, reactor, freezer and workbench timers start by themselves when you use them and show as small pills on the left of the screen.
+            - **Stays out of the way.** It starts with Windows, waits in the tray and wakes up when the game is running.
+
+            ## Found a problem?
+
+            Open an [issue](https://github.com/michaelt604/RobRunHelper/issues) with a screenshot of what you saw.
+          prerelease: false

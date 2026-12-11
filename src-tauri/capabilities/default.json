@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the app's windows (main and the session recap) may do: talk to the app's own commands and listen for its events.",
+  "windows": ["main", "recap"],
+  "permissions": ["core:default"]
+}
