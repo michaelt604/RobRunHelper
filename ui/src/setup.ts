@@ -25,8 +25,9 @@ export interface SetupParts {
 
 interface Step { title: string; pic: string; body: (s: Snapshot, p: SetupParts) => string }
 
-const check = (ok: boolean, title: string, fix: string) =>
-  `<div class="check ${ok ? "ok" : "bad"}"><span class="mark" aria-hidden="true">${ok ? "✓" : "!"}</span>
+/// `ok` null: cannot be told yet (the game is not running), shown as a plain note.
+const check = (ok: boolean | null, title: string, fix: string) =>
+  `<div class="check ${ok === null ? "unknown" : ok ? "ok" : "bad"}"><span class="mark" aria-hidden="true">${ok === null ? "i" : ok ? "✓" : "!"}</span>
     <span class="grow"><span>${title}</span>${ok ? "" : `<span class="muted">${fix}</span>`}</span></div>`;
 
 const TIER_NAMES: [string, string][] = [["basic", "Basic"], ["additional", "Additional"], ["special", "Special"], ["top", "Top tier"]];
@@ -41,7 +42,7 @@ const STEPS: Step[] = [
       return `<div class="checks">
         ${check(s.game_log_found, "Rob Run found", "Start Rob Run once, then come back. The helper reads the game's log to start timers.")}
         ${check(pics, "Game pictures read", "Icons show once Rob Run has been found.")}
-        ${check(!s.exclusive_fullscreen, s.game_running ? "Borderless or Windowed" : "Set Rob Run to Borderless or Windowed",
+        ${check(s.game_running ? !s.exclusive_fullscreen : null, s.game_running ? "Borderless or Windowed" : "Set Rob Run to Borderless or Windowed",
           "Exclusive fullscreen hides boxes and timers. Change Display mode in the game's settings.")}
       </div>
       <div class="row"><span>Start the helper</span><span class="wrap">${p.startModes()}</span></div>

@@ -6,6 +6,9 @@ use std::time::Instant;
 fn main() {
     let templates = std::fs::read(std::env::var_os("ROB_RUN_TEMPLATES").expect("set ROB_RUN_TEMPLATES to a templates.bin built by the game_icons example")).expect("templates file reads");
     let mut detector = Detector::new(&templates).expect("templates load");
+    if let Some(n) = std::env::var("ROB_RUN_THREADS").ok().and_then(|v| v.parse().ok()) {
+        detector.set_threads(n);
+    }
     for path in std::env::args().skip(1) {
         let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).expect("file opens"))).read_info().expect("png reads");
         let mut buf = vec![0; reader.output_buffer_size().expect("picture fits in memory")];
@@ -40,5 +43,11 @@ fn main() {
             first.items.len(),
             time(&mut || drop(detector.detect(&frame))),
         );
+        // The world behind the see-through panels shifts every pixel a little between looks.
+        let shifted: Vec<u8> = bgrx.iter().enumerate().map(|(i, &v)| if i % 4 == 3 { v } else { v.saturating_add(((i / 4) % 3) as u8 + 1) }).collect();
+        let shifted = Frame::new(info.width, info.height, &shifted).expect("frame size");
+        let t = Instant::now();
+        let again = detector.detect(&shifted);
+        println!("  look after the background shifted a few levels: {:.1} ms ({} items)", t.elapsed().as_secs_f64() * 1000.0, again.items.len());
     }
 }

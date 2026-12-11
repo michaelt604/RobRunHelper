@@ -17,6 +17,7 @@
 use super::{now_ms, Shared};
 use rob_run_core::grid::{GridKind, GridLayout, Rect};
 use rob_run_core::overlay::{paint, HighlightBox};
+use rob_run_core::state::BoxStyle;
 use rob_run_core::vision::{common_colours, measure_panel, panel_share, Detector, Frame, Guard, GuardState, MENU_OPEN_SHARE, MENU_STAYS_OPEN_SHARE};
 use rob_run_core::Rarity;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -36,20 +37,25 @@ use windows::Win32::UI::Input::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_SYNC: u32 = WM_APP + 1;
+/// The recognition thread has finished a look.
+const WM_LOOKED: u32 = WM_APP + 2;
 const TIMER_TRACK: usize = 1;
 const TIMER_SETTLE: usize = 2;
 /// How often the boxes are checked against the screen while a menu is open.
 const TRACK_MS: u32 = 50;
 /// A full look for new items runs on every this many checks (about once a second).
 const LOOK_EVERY: u32 = 20;
-/// Checks in a row a tile may look slightly changed before its box goes. The world moving
-/// behind the see-through panels does this for a moment and should not make boxes blink.
-const DOUBTS_ALLOWED: u8 = 6;
+/// Longest a box stays up while its tile looks changed and no look has said it is still
+/// there. A hover highlight or the world behind the see-through panels does this; a look
+/// normally settles it within a tenth of a second.
+const SUSPECT_MAX_MS: u64 = 1500;
 /// For this long after the mouse wheel turns, a changed tile loses its box at once.
 const WHEEL_WINDOW_MS: u64 = 400;
 const TIMER_NUDGE: usize = 4;
 /// The same while no menu is open, when all there is to notice is one opening.
-const TRACK_IDLE_MS: u32 = 180;
+const TRACK_IDLE_MS: u32 = 100;
+/// A look that has not come back after this long is given up on and asked for again.
+const LOOK_LOST_MS: u64 = 3000;
 const RI_MOUSE_WHEEL: u16 = 0x0400;
 const RI_MOUSE_HWHEEL: u16 = 0x0800;
 
@@ -72,6 +78,8 @@ struct Ctx {
     shared: Arc<Mutex<Shared>>,
     /// State owned by the overlay thread only.
     local: Mutex<Local>,
+    /// Hands looks to the recognition thread.
+    worker: Mutex<Option<mpsc::Sender<Ask>>>,
 }
 
 #[derive(Default)]
@@ -80,28 +88,17 @@ struct Local {
     client: Option<Rect>,
     listening: bool,
     shown: bool,
-    /// Loaded the first time an inventory shows up, dropped when the game closes.
-    detector: Option<Detector>,
-    /// Which build of the game's pictures the detector was loaded from.
-    detector_built: u64,
-    /// The missing-pictures note has been written since the game started.
-    told_no_pictures: bool,
-    /// Collection items the last look found. An item gets a box once two looks in a row
-    /// find it in the same place, so nothing is boxed while a panel slides in.
-    prev: Vec<(Rect, String)>,
-    /// Everything the last look named, with stack counts. A look is passed on to the
-    /// container memory once two in a row agree, so a half-scrolled list is never filed.
-    seen: Vec<(Rect, String, Option<u32>)>,
     /// The boxes on screen, each with a guard that is checked several times a second.
     kept: Vec<Kept>,
-    /// True once the first look after a movement has run; boxes are added from then on.
-    settled: bool,
-    /// Looks still to run on consecutive checks, to bring boxes up quickly.
+    /// Looks to ask for straight after the one running, to bring boxes up quickly.
     fast_looks: u8,
-    /// What the last log line about a look said, so the same result is not written twice.
-    logged: Option<(usize, usize, bool)>,
-    /// The last list of names written to the log.
-    detail: Option<String>,
+    /// A look is running on the recognition thread, asked for at this time.
+    busy: Option<u64>,
+    /// Bumped whenever the grid moves or the menu closes. A look asked for before that
+    /// comes back with the old number and is thrown away.
+    look_gen: u64,
+    /// Bumped each time a menu opens, so the recognition thread knows a new one is up.
+    session: u64,
     /// Counts the regular checks, so a full look can run on every few.
     ticks: u32,
     /// When the mouse wheel last turned.
@@ -113,12 +110,19 @@ struct Local {
     /// The colour the menu panels have on this screen, once it has been measured from the
     /// lines between item slots. Brightness, gamma and colour filters all change it.
     panel: Option<[u8; 3]>,
-    /// The boxes as last painted, with the game area they belong to. Kept while fading out.
-    canvas: Option<(paint::Canvas, Rect)>,
-    /// How opaque the boxes are now, and where the fade is heading.
-    alpha: u8,
-    target: u8,
+    /// The boxes on screen or fading in or out, each at its own opacity.
+    fading: Vec<Fading>,
+    /// The game area the boxes were last painted over, and how they are drawn.
+    painted_over: Option<Rect>,
+    look: Option<(BoxStyle, u8)>,
     faded_at: u64,
+}
+
+/// A box on its way in, up, or on its way out.
+struct Fading {
+    boxed: HighlightBox,
+    alpha: u8,
+    wanted: bool,
 }
 
 /// One box on screen.
@@ -126,19 +130,14 @@ struct Kept {
     boxed: HighlightBox,
     guard: Guard,
     /// Checks in a row that found the tile slightly changed.
-    doubts: u8,
-    /// Checks in a row that found it changed a lot.
-    breaks: u8,
+    suspect_since: Option<u64>,
 }
 
 const TIMER_FADE: usize = 3;
 const FADE_STEP_MS: u32 = 15;
 /// Boxes come in a little slower than they go: a box that lingers is a box in the wrong place.
-const FADE_IN_MS: u32 = 110;
-const FADE_OUT_MS: u32 = 50;
-
-/// Longest one look may spend naming tiles. The rest carries over to the next look.
-const LOOK_BUDGET: std::time::Duration = std::time::Duration::from_millis(150);
+const FADE_IN_MS: u32 = 180;
+const FADE_OUT_MS: u32 = 110;
 
 /// A picture of part of the screen: 4 bytes per pixel, B G R X, top row first.
 struct Shot {
@@ -269,12 +268,13 @@ pub fn spawn(shared: Arc<Mutex<Shared>>) -> WindowHandle {
     std::thread::Builder::new()
         .name("overlay".into())
         .spawn(move || unsafe {
-            let _ = CTX.set(Ctx { shared, local: Mutex::new(Local::default()) });
+            let _ = CTX.set(Ctx { shared: shared.clone(), local: Mutex::new(Local::default()), worker: Mutex::new(None) });
             spawn_watchdog();
             let hwnd = create_window();
             let _ = tx.send(hwnd.map(|h| h.0 as isize).unwrap_or(0));
-            if hwnd.is_none() {
-                return;
+            let Some(hwnd) = hwnd else { return };
+            if let Some(ctx) = CTX.get() {
+                *ctx.worker.lock().unwrap() = spawn_worker(shared, hwnd.0 as isize);
             }
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -321,6 +321,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             track(hwnd);
             LRESULT(0)
         }
+        WM_LOOKED => {
+            looked(hwnd);
+            LRESULT(0)
+        }
         WM_TIMER => {
             match wparam.0 {
                 TIMER_TRACK => track(hwnd),
@@ -349,7 +353,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 if let Some(ctx) = CTX.get() {
                     let mut local = ctx.local.lock().unwrap();
                     local.wheel_at = now_ms();
-                    local.fast_looks = local.fast_looks.max(6);
+                    local.fast_looks = local.fast_looks.max(2);
                 }
                 SetTimer(Some(hwnd), TIMER_NUDGE, 20, None);
             }
@@ -394,37 +398,19 @@ unsafe fn arm_settle(hwnd: HWND) {
     }
 }
 
-/// Called once the grid may have come to rest after a movement: clears the old boxes for
-/// good and takes the first look. The regular checks in `track` add the boxes from there.
+/// Called once the grid may have come to rest after a movement. From then on boxes may be
+/// shown; the ones already confirmed since the movement go up now, the rest as looks find them.
 unsafe fn settle(hwnd: HWND) {
     let Some(ctx) = CTX.get() else { return };
     let now = now_ms();
     {
         // `local` belongs to this thread alone. `shared` is also taken by the app's main
-        // thread, so it is held only for the moments around the look, never during it.
-        let mut local = ctx.local.lock().unwrap();
-        let (req, test_mode) = {
-            let mut sh = ctx.shared.lock().unwrap();
-            (sh.controller.poll(now), sh.test_mode)
-        };
-        if let (Some(client), Some(req)) = (local.client, req) {
-            // Whatever was boxed before the movement is gone. Start from nothing; the
-            // regular checks add boxes as soon as two looks agree on an item.
-            local.kept.clear();
-            local.prev.clear();
-            let boxes = if test_mode {
-                test_boxes(client)
-            } else {
-                stage(Stage::Grab);
-                if let Some(shot) = grab(client, client.w, client.h) {
-                    stage(Stage::Look);
-                    look(&mut local, &shot);
-                }
-                local.settled = true;
-                local.fast_looks = 4;
-                Vec::new()
-            };
-            ctx.shared.lock().unwrap().controller.on_detection(req, boxes);
+        // thread, so it is held only for moments.
+        let local = ctx.local.lock().unwrap();
+        let mut sh = ctx.shared.lock().unwrap();
+        if let (Some(client), Some(req)) = (local.client, sh.controller.poll(now)) {
+            let boxes = if sh.test_mode { test_boxes(client) } else { local.kept.iter().map(|k| k.boxed).collect() };
+            sh.controller.on_detection(req, boxes);
         }
     }
     stage(Stage::Paint);
@@ -433,117 +419,302 @@ unsafe fn settle(hwnd: HWND) {
     stage(Stage::Idle);
 }
 
-/// Finds the collection items in a full picture of the game and adds a box for each one
-/// that the previous look also found in the same place. Returns true if boxes were added,
-/// or dropped because sets were hidden.
-fn look(local: &mut Local, shot: &Shot) -> bool {
-    let Some(frame) = shot.frame() else { return false };
-    let frame = local.panel.map_or(frame, |p| frame.with_panel(p));
-    if local.detector.is_some() && local.detector_built != crate::gameart::generation() {
-        local.detector = None;
-    }
-    if local.detector.is_none() {
-        let started = std::time::Instant::now();
-        let Some(templates) = crate::gameart::templates() else {
-            if !local.told_no_pictures {
-                crate::log::line("item pictures have not been read from the game yet, so items cannot be named");
-                local.told_no_pictures = true;
-            }
-            return false;
-        };
-        local.detector_built = crate::gameart::generation();
-        match Detector::new(&templates) {
-            Ok(d) => {
-                crate::log::line(&format!("item pictures loaded in {} ms", started.elapsed().as_millis()));
-                crate::health::clear(crate::health::key::RECOGNITION);
-                local.detector = Some(d);
-                // A new detector boxes every set; hand it the player's hidden sets again.
-                if let Some(ctx) = CTX.get() {
-                    let mut sh = ctx.shared.lock().unwrap();
-                    sh.boxed = sh.boxed_now.clone();
+/// What the overlay thread asks of the recognition thread.
+enum Ask {
+    /// Copy the game area and find the collection items in it.
+    Look { client: Rect, panel: Option<[u8; 3]>, gen: u64, session: u64 },
+    /// The game closed: let go of the item pictures.
+    Forget,
+}
+
+/// What a look found, handed back to the overlay thread.
+struct Looked {
+    gen: u64,
+    inventory_open: bool,
+    complete: bool,
+    panel: [u8; 3],
+    /// Every collection item, with what its tile looked like in the copy that was read.
+    items: Vec<(HighlightBox, Guard)>,
+    /// The sets that get boxes changed: the boxes up now may be wrong.
+    reset: bool,
+}
+
+static LOOKED: Mutex<Option<Looked>> = Mutex::new(None);
+
+/// State of the recognition thread.
+#[derive(Default)]
+struct Worker {
+    /// Loaded the first time an inventory shows up, dropped when the game closes.
+    detector: Option<Detector>,
+    /// Which build of the game's pictures the detector was loaded from.
+    detector_built: u64,
+    /// The missing-pictures note has been written since the game started.
+    told_no_pictures: bool,
+    /// What the last log line about a look said, so the same result is not written twice.
+    logged: Option<(usize, usize, bool)>,
+    /// The last list of names written to the log.
+    detail: Option<String>,
+    /// Everything the last look named, with stack counts, and which menu it was in. A look
+    /// is passed on to the container memory once two in a row agree, so a half-scrolled
+    /// list is never filed.
+    seen: Vec<(Rect, String, Option<u32>)>,
+    session: u64,
+}
+
+/// Item recognition runs on its own thread, so copying the screen and naming tiles never
+/// holds up the boxes already on screen, the fade, or the checks that remove boxes.
+fn spawn_worker(shared: Arc<Mutex<Shared>>, hwnd: isize) -> Option<mpsc::Sender<Ask>> {
+    let (tx, rx) = mpsc::channel::<Ask>();
+    std::thread::Builder::new()
+        .name("recognition".into())
+        .spawn(move || {
+            let mut w = Worker::default();
+            while let Ok(mut ask) = rx.recv() {
+                // Only the newest request matters.
+                while let Ok(next) = rx.try_recv() {
+                    ask = next;
+                }
+                match ask {
+                    Ask::Forget => {
+                        w = Worker::default();
+                    }
+                    Ask::Look { client, panel, gen, session } => {
+                        let done = unsafe { w.look(&shared, client, panel, gen, session) };
+                        *LOOKED.lock().unwrap() = Some(done);
+                        unsafe {
+                            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_LOOKED, WPARAM(0), LPARAM(0));
+                        }
+                    }
                 }
             }
-            Err(e) => {
-                crate::log::line(&format!("item recognition is unavailable: {e}"));
-                crate::health::raise(crate::health::key::RECOGNITION, crate::health::Level::Warn, "Item pictures missing", "Collection items can't be recognised, so nothing gets a box. Restarting the app may help.");
-                return false;
-            }
-        }
-    }
-    // Sets hidden or shown again since the last look: boxes already up are dropped and
-    // come back on the next looks for the items that still get one.
-    let boxed = CTX.get().and_then(|ctx| ctx.shared.lock().unwrap().boxed.take());
-    let mut added = false;
-    if let (Some(ids), Some(d)) = (boxed, local.detector.as_mut()) {
-        d.set_collection(ids);
-        added = !local.kept.is_empty();
-        local.kept.clear();
-        local.prev.clear();
-    }
-    let started = std::time::Instant::now();
-    let Some(detector) = local.detector.as_mut() else { return false };
-    let found = detector.detect_within(&frame, Some(LOOK_BUDGET));
-    let collection: Vec<_> = found.items.iter().filter(|i| i.collection).collect();
-    crate::health::watch::look(found.inventory_open && found.tiles > 0);
-    if found.inventory_open && found.panel != frame.panel {
-        learn_panel(local, found.panel);
-    }
-    let frame = frame.with_panel(found.panel);
-    // Looks repeat while a menu is open; write down only the ones that found something new.
-    let summary = (found.items.len(), collection.len(), found.inventory_open);
-    if local.logged != Some(summary) {
-        local.logged = Some(summary);
-        crate::log::line(&format!(
-            "looked at {}x{}: inventory {}, {} tiles ({} with a rarity, slot {:.1}), {} items recognised, {} collection, {} ms{}",
-            shot.w,
-            shot.h,
-            if found.inventory_open { "open" } else { "not found" },
-            found.tiles,
-            found.rated,
-            found.slot,
-            found.items.len(),
-            collection.len(),
-            started.elapsed().as_millis(),
-            if found.complete { "" } else { ", out of time, continuing on the next look" }
-        ));
-        // What the picture is made of, so a PC where menus are not recognised can be understood.
-        let colours: Vec<String> = common_colours(&frame, 8, 4).iter().map(|(c, share)| format!("{},{},{} {:.0}%", c[0], c[1], c[2], share * 100.0)).collect();
-        crate::log::line(&format!("  panel colour covers {:.1}%; most common colours: {}", panel_share(&frame, 8) * 100.0, colours.join("; ")));
-    }
-    // What exactly was seen, once per distinct answer: collection items are starred, and
-    // tiles that could not be named are listed with the closest guess.
-    let mut names: Vec<String> = found.items.iter().map(|i| format!("{}{}", i.id, if i.collection { "*" } else { "" })).collect();
-    names.sort();
-    let mut doubts: Vec<String> = found.unsure.iter().map(|u| format!("{}? {:.2}/{:.2} {:?} at {},{}", u.guess, u.score, u.runner_up, u.rarity, u.rect.x, u.rect.y)).collect();
-    doubts.sort();
-    let detail = format!("  named: {}\n  unsure: {}", names.join(" "), doubts.join("; "));
-    if !found.items.is_empty() && local.detail.as_deref() != Some(&detail) {
-        crate::log::line(&detail);
-        local.detail = Some(detail);
-    }
-    crate::log::debug_frame(shot.w, shot.h, &shot.data);
+        })
+        .ok()?;
+    Some(tx)
+}
 
-    for item in &collection {
-        let seen_before = local.prev.iter().any(|(rect, id)| *rect == item.rect && *id == item.id);
-        let boxed_already = local.kept.iter().any(|k| overlaps(k.boxed.rect, item.rect));
-        if seen_before && !boxed_already {
-            if let Some(guard) = Guard::of(&frame, item.rect) {
-                local.kept.push(Kept { boxed: HighlightBox { rect: item.rect, rarity: item.rarity }, guard, doubts: 0, breaks: 0 });
-                added = true;
+impl Worker {
+    /// Copies the game area and finds the collection items in it.
+    unsafe fn look(&mut self, shared: &Mutex<Shared>, client: Rect, panel: Option<[u8; 3]>, gen: u64, session: u64) -> Looked {
+        let mut out =
+            Looked { gen, inventory_open: false, complete: true, panel: panel.unwrap_or(rob_run_core::vision::PANEL_RGB), items: Vec::new(), reset: false };
+        if session != self.session {
+            self.session = session;
+            self.seen.clear();
+        }
+        let grab_started = std::time::Instant::now();
+        let Some(shot) = grab(client, client.w, client.h) else {
+            return out;
+        };
+        let grab_ms = grab_started.elapsed().as_millis();
+        let Some(frame) = shot.frame() else {
+            return out;
+        };
+        let frame = panel.map_or(frame, |p| frame.with_panel(p));
+        if self.detector.is_some() && self.detector_built != crate::gameart::generation() {
+            self.detector = None;
+        }
+        if self.detector.is_none() {
+            let started = std::time::Instant::now();
+            let Some(templates) = crate::gameart::templates() else {
+                if !self.told_no_pictures {
+                    crate::log::line("item pictures have not been read from the game yet, so items cannot be named");
+                    self.told_no_pictures = true;
+                }
+                return out;
+            };
+            self.detector_built = crate::gameart::generation();
+            match Detector::new(&templates) {
+                Ok(d) => {
+                    crate::log::line(&format!("item pictures loaded in {} ms", started.elapsed().as_millis()));
+                    crate::health::clear(crate::health::key::RECOGNITION);
+                    self.detector = Some(d);
+                    // A new detector boxes every set; hand it the player's hidden sets again.
+                    let mut sh = shared.lock().unwrap();
+                    sh.boxed = sh.boxed_now.clone();
+                }
+                Err(e) => {
+                    crate::log::line(&format!("item recognition is unavailable: {e}"));
+                    crate::health::raise(
+                        crate::health::key::RECOGNITION,
+                        crate::health::Level::Warn,
+                        "Item pictures missing",
+                        "Collection items can't be recognised, so nothing gets a box. Restarting the app may help.",
+                    );
+                    return out;
+                }
             }
         }
+        // Sets hidden or shown again since the last look: boxes already up are dropped and
+        // come back for the items that still get one.
+        let boxed = shared.lock().unwrap().boxed.take();
+        let Some(detector) = self.detector.as_mut() else {
+            return out;
+        };
+        if let Some(ids) = boxed {
+            detector.set_collection(ids);
+            out.reset = true;
+        }
+        let started = std::time::Instant::now();
+        let found = detector.detect(&frame);
+        let look_ms = started.elapsed().as_millis();
+        let collection: Vec<_> = found.items.iter().filter(|i| i.collection).collect();
+        crate::health::watch::look(found.inventory_open && found.tiles > 0);
+        out.inventory_open = found.inventory_open;
+        out.complete = found.complete;
+        out.panel = found.panel;
+        let frame = frame.with_panel(found.panel);
+        // Looks repeat while a menu is open; write down only the ones that found something new.
+        let summary = (found.items.len(), collection.len(), found.inventory_open);
+        if self.logged != Some(summary) {
+            self.logged = Some(summary);
+            crate::log::line(&format!(
+                "looked at {}x{}: inventory {}, {} tiles ({} with a rarity, slot {:.1}), {} items recognised, {} collection, copy {} ms, look {} ms{}",
+                shot.w,
+                shot.h,
+                if found.inventory_open { "open" } else { "not found" },
+                found.tiles,
+                found.rated,
+                found.slot,
+                found.items.len(),
+                collection.len(),
+                grab_ms,
+                look_ms,
+                if found.complete { "" } else { ", too many tiles, some skipped" }
+            ));
+            // What the picture is made of, so a PC where menus are not recognised can be understood.
+            let colours: Vec<String> =
+                common_colours(&frame, 8, 4).iter().map(|(c, share)| format!("{},{},{} {:.0}%", c[0], c[1], c[2], share * 100.0)).collect();
+            crate::log::line(&format!("  panel colour covers {:.1}%; most common colours: {}", panel_share(&frame, 8) * 100.0, colours.join("; ")));
+        }
+        // What exactly was seen, once per distinct answer: collection items are starred, and
+        // tiles that could not be named are listed with the closest guess.
+        let mut names: Vec<String> = found.items.iter().map(|i| format!("{}{}", i.id, if i.collection { "*" } else { "" })).collect();
+        names.sort();
+        let mut doubts: Vec<String> =
+            found.unsure.iter().map(|u| format!("{}? {:.2}/{:.2} {:?} at {},{}", u.guess, u.score, u.runner_up, u.rarity, u.rect.x, u.rect.y)).collect();
+        doubts.sort();
+        let detail = format!("  named: {}\n  unsure: {}", names.join(" "), doubts.join("; "));
+        if !found.items.is_empty() && self.detail.as_deref() != Some(&detail) {
+            crate::log::line(&detail);
+            self.detail = Some(detail);
+        }
+        crate::log::debug_frame(shot.w, shot.h, &shot.data);
+
+        out.items = collection.iter().filter_map(|i| Some((HighlightBox { rect: i.rect, rarity: i.rarity }, Guard::of(&frame, i.rect)?))).collect();
+        let seen: Vec<_> = found.items.iter().map(|i| (i.rect, i.id.clone(), i.count)).collect();
+        if found.inventory_open && found.complete && seen == self.seen {
+            // The lock is held only to copy the handle out, never while the look is filed.
+            let sink = shared.lock().unwrap().on_look.clone();
+            if let Some(sink) = sink {
+                sink(Some(&found));
+            }
+        }
+        self.seen = seen;
+        out
     }
-    local.prev = collection.iter().map(|i| (i.rect, i.id.clone())).collect();
-    let seen: Vec<_> = found.items.iter().map(|i| (i.rect, i.id.clone(), i.count)).collect();
-    if found.inventory_open && found.complete && seen == local.seen {
-        // The lock is held only to copy the handle out, never while the look is filed.
-        let sink = CTX.get().and_then(|ctx| ctx.shared.lock().unwrap().on_look.clone());
-        if let Some(sink) = sink {
-            sink(Some(&found));
+}
+
+/// Asks the recognition thread for a look, unless one is already running.
+fn request_look(ctx: &Ctx, local: &mut Local, client: Rect) -> bool {
+    let now = now_ms();
+    if local.busy.is_some_and(|at| now.saturating_sub(at) < LOOK_LOST_MS) {
+        return false;
+    }
+    let ask = Ask::Look { client, panel: local.panel, gen: local.look_gen, session: local.session };
+    let sent = ctx.worker.lock().unwrap().as_ref().is_some_and(|tx| tx.send(ask).is_ok());
+    if sent {
+        local.busy = Some(now);
+    }
+    sent
+}
+
+/// A look has come back. Its items are checked against a fresh copy of their tiles, and
+/// every one that is still there gets its box at once, all together.
+unsafe fn looked(hwnd: HWND) {
+    let Some(ctx) = CTX.get() else { return };
+    let Some(done) = LOOKED.lock().unwrap().take() else {
+        return;
+    };
+    stage(Stage::Look);
+    let mut local = ctx.local.lock().unwrap();
+    local.busy = None;
+    let Some(c) = local.client else {
+        return stage(Stage::Idle);
+    };
+    if done.gen != local.look_gen || !local.menu_open {
+        // Something moved while it ran. The next check asks again.
+        if local.menu_open {
+            local.fast_looks = local.fast_looks.max(1);
+        }
+        return stage(Stage::Idle);
+    }
+    if done.inventory_open && Some(done.panel) != local.panel {
+        learn_panel(&mut local, done.panel);
+    }
+    let mut changed = false;
+    if done.reset && !local.kept.is_empty() {
+        local.kept.clear();
+        changed = true;
+    }
+    // Boxes whose tiles looked changed: kept if this look still finds the item there (its
+    // new look becomes the reference), dropped if not.
+    if !done.inventory_open || done.complete {
+        let before = local.kept.len();
+        let items = &done.items;
+        local.kept.retain_mut(|k| {
+            if k.suspect_since.is_none() {
+                return true;
+            }
+            match items.iter().find(|(b, _)| b.rect == k.boxed.rect) {
+                Some((_, guard)) => {
+                    k.guard = guard.clone();
+                    k.suspect_since = None;
+                    true
+                }
+                None => false,
+            }
+        });
+        changed |= local.kept.len() != before;
+    }
+    let fresh: Vec<_> = done.items.into_iter().filter(|(b, _)| !local.kept.iter().any(|k| overlaps(k.boxed.rect, b.rect))).collect();
+    if !fresh.is_empty() {
+        // The look read a copy taken a moment ago. A tile that still looks the same now was
+        // not sliding or scrolling, so its box is safe to show. One copy of the area that
+        // holds them all, then every box that passes goes up in the same paint.
+        let rects: Vec<Rect> = fresh.iter().map(|(b, _)| b.rect).collect();
+        let mut doubtful = 0;
+        if let Some(area) = area_of(&rects, c) {
+            stage(Stage::Grab);
+            let part = grab(Rect { x: c.x + area.x, y: c.y + area.y, ..area }, area.w, area.h);
+            let panel = local.panel;
+            if let Some(frame) = part.as_ref().and_then(Shot::frame).map(|f| panel.map_or(f, |p| f.with_panel(p))) {
+                for (boxed, guard) in fresh {
+                    match guard.check_in(&frame, area.x, area.y) {
+                        GuardState::Broken => doubtful += 1,
+                        _ => {
+                            local.kept.push(Kept { boxed, guard, suspect_since: None });
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if doubtful > 0 {
+            // Some tiles changed since the copy: look again straight away.
+            local.fast_looks = local.fast_looks.max(2);
         }
     }
-    local.seen = seen;
-    added
+    if !done.complete {
+        local.fast_looks = local.fast_looks.max(1);
+    }
+    let boxes: Vec<HighlightBox> = local.kept.iter().map(|k| k.boxed).collect();
+    drop(local);
+    if changed {
+        ctx.shared.lock().unwrap().controller.replace_boxes(boxes);
+        stage(Stage::Paint);
+        present(hwnd);
+    }
+    stage(Stage::Idle);
 }
 
 /// Remembers the colour the menu panels have on this screen.
@@ -555,17 +726,20 @@ fn learn_panel(local: &mut Local, colour: [u8; 3]) {
     local.panel = Some(colour);
 }
 
-/// The part of the game area that holds every box, with a small margin for the lines
-/// around the tiles. `None` when there are no boxes.
-fn boxed_area(kept: &[Kept], client: Rect) -> Option<Rect> {
-    let first = kept.first()?.boxed.rect;
+/// The part of the game area that holds these tiles, with a small margin for the lines
+/// around them. `None` when there are none.
+fn area_of(rects: &[Rect], client: Rect) -> Option<Rect> {
+    let first = rects.first()?;
     let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x + first.w, first.y + first.h);
-    for k in kept {
-        let r = k.boxed.rect;
+    for r in rects {
         (x0, y0, x1, y1) = (x0.min(r.x), y0.min(r.y), x1.max(r.x + r.w), y1.max(r.y + r.h));
     }
     let (x0, y0, x1, y1) = ((x0 - 4).max(0), (y0 - 4).max(0), (x1 + 4).min(client.w), (y1 + 4).min(client.h));
     (x1 > x0 && y1 > y0).then_some(Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
+}
+
+fn boxed_area(kept: &[Kept], client: Rect) -> Option<Rect> {
+    area_of(&kept.iter().map(|k| k.boxed.rect).collect::<Vec<_>>(), client)
 }
 
 fn overlaps(a: Rect, b: Rect) -> bool {
@@ -608,13 +782,16 @@ unsafe fn track(hwnd: HWND) {
             let _ = KillTimer(Some(hwnd), TIMER_SETTLE);
             local.listening = false;
         }
+        if local.game_hwnd != 0 {
+            if let Some(tx) = ctx.worker.lock().unwrap().as_ref() {
+                let _ = tx.send(Ask::Forget);
+            }
+        }
         local.game_hwnd = 0;
         local.client = None;
-        local.detector = None;
-        local.told_no_pictures = false;
-        local.prev.clear();
         local.kept.clear();
-        local.settled = false;
+        local.look_gen += 1;
+        local.busy = None;
         local.menu_open = false;
         drop(local);
         {
@@ -654,7 +831,7 @@ unsafe fn track(hwnd: HWND) {
         local.ticks = local.ticks.wrapping_add(1);
         // With a menu up, the menu itself is re-checked on every other round only: the boxed
         // tiles are checked every time, and they all change the moment a menu closes.
-        menu_open = if local.menu_open && local.settled && local.ticks % 2 == 1 {
+        menu_open = if local.menu_open && local.ticks % 2 == 1 {
             true
         } else {
             stage(Stage::Grab);
@@ -683,9 +860,9 @@ unsafe fn track(hwnd: HWND) {
             // One glance that misses an open menu does not close it. The boxes do not wait
             // for this: each is checked against its own tile and goes the moment that changes.
             local.misses = if seen { 0 } else { local.misses.saturating_add(1) };
-            seen || (local.menu_open && local.misses < 2)
+            seen || (local.menu_open && local.misses < 4)
         };
-        if menu_open && local.menu_open && local.settled {
+        if menu_open && local.menu_open {
             let wheel = now.saturating_sub(local.wheel_at) <= WHEEL_WINDOW_MS;
             // Is every boxed tile still where it was, looking the same? A tile that changed a
             // lot loses its box at once; one that changed a little (the world moving behind
@@ -701,26 +878,30 @@ unsafe fn track(hwnd: HWND) {
                     Some(frame) => {
                         let states: Vec<GuardState> = local.kept.iter().map(|k| k.guard.check_in(&frame, area.x, area.y)).collect();
                         broken = states.iter().filter(|s| **s == GuardState::Broken).count();
-                        // Several tiles changing together, or one right after the wheel
-                        // turned, is a grid moving: those boxes go at once. A single tile on
-                        // its own gets one more check, so a one-frame flash does not blink it.
-                        let at_once = broken >= 2 || wheel;
+                        // A grid that moves changes many tiles at once, or tiles right after
+                        // the wheel turned: those boxes go at once. One or two tiles changing
+                        // on their own is usually the mouse over an item, or the world behind
+                        // the see-through panels: the box stays and a quick look decides.
+                        let at_once = broken >= 3 || (wheel && broken >= 1);
                         let mut states = states.into_iter();
+                        let mut new_suspects = false;
                         local.kept.retain_mut(|k| match states.next().unwrap_or(GuardState::Broken) {
                             GuardState::Holds => {
-                                (k.doubts, k.breaks) = (0, 0);
+                                k.suspect_since = None;
                                 true
                             }
-                            GuardState::Doubtful => {
-                                k.doubts += 1;
-                                k.breaks = 0;
-                                k.doubts < DOUBTS_ALLOWED
-                            }
-                            GuardState::Broken => {
-                                k.breaks += 1;
-                                !at_once && k.breaks < 2
+                            GuardState::Broken if at_once => false,
+                            _ => {
+                                let since = *k.suspect_since.get_or_insert_with(|| {
+                                    new_suspects = true;
+                                    now
+                                });
+                                now.saturating_sub(since) < SUSPECT_MAX_MS
                             }
                         });
+                        if new_suspects {
+                            local.fast_looks = local.fast_looks.max(1);
+                        }
                     }
                     None => {
                         broken = before;
@@ -734,40 +915,41 @@ unsafe fn track(hwnd: HWND) {
             } else {
                 let dropped = local.kept.len() != before;
                 if dropped {
-                    local.fast_looks = local.fast_looks.max(2);
+                    local.fast_looks = local.fast_looks.max(1);
                 }
-                // Look for anything new: on the next few checks after a change, and about
-                // once a second otherwise. This is the only step that copies the whole screen.
-                let mut added = false;
-                // Fast looks run on every other check, so two of them are 100 ms apart and a
-                // panel that is still sliding does not look settled.
-                let fast = local.fast_looks > 0 && local.ticks % 2 == 0;
-                // Not while boxes are fading in or out: a look takes longer than one step
-                // of the fade and would make it stutter.
-                let fading = local.alpha != local.target;
-                if !fading && (fast || local.ticks % LOOK_EVERY == 0) {
-                    local.fast_looks = local.fast_looks.saturating_sub(1);
-                    stage(Stage::Grab);
-                    if let Some(shot) = grab(c, c.w, c.h) {
-                        stage(Stage::Look);
-                        added = look(&mut local, &shot);
+                // Look for anything new: straight after a change, and about once a second
+                // otherwise. The look runs on its own thread; its boxes arrive with it.
+                if local.fast_looks > 0 || local.ticks % LOOK_EVERY == 0 {
+                    let asked = request_look(ctx, &mut local, c);
+                    if asked {
+                        local.fast_looks = local.fast_looks.saturating_sub(1);
                     }
                 }
-                if dropped || added {
+                if dropped {
                     swap = Some(local.kept.iter().map(|k| k.boxed).collect());
                 }
             }
         }
-        if !menu_open || moved {
-            local.kept.clear();
-            local.prev.clear();
-            local.settled = false;
+    }
+    if !menu_open || moved {
+        if !local.kept.is_empty() || local.busy.is_some() {
+            local.look_gen += 1;
         }
+        local.kept.clear();
+        // After a movement, look again at once: the confirmation step keeps a grid that is
+        // still scrolling from getting boxes.
+        local.fast_looks = if menu_open { 4 } else { 0 };
     }
     if menu_open != local.menu_open {
         crate::log::line(if menu_open { "inventory panels appeared" } else { "inventory panels gone" });
-        if !menu_open {
-            local.seen.clear();
+        if menu_open {
+            local.session += 1;
+            local.look_gen += 1;
+            local.fast_looks = 4;
+            if let Some(c) = client {
+                request_look(ctx, &mut local, c);
+            }
+        } else {
             let sink = ctx.shared.lock().unwrap().on_look.clone();
             if let Some(sink) = sink {
                 sink(None);
@@ -834,31 +1016,30 @@ unsafe fn client_rect_on_screen(game: HWND) -> Option<Rect> {
     (w > 0 && h > 0).then_some(Rect { x: origin.x, y: origin.y, w, h })
 }
 
-/// Works out what the controller says is visible right now and fades towards it: new boxes
-/// fade in, and boxes that are no longer wanted fade out quickly from where they were.
+/// Works out what the controller says is visible right now and fades towards it. Each box
+/// fades on its own: a box that comes or goes does not make the others blink.
 unsafe fn present(hwnd: HWND) {
     let Some(ctx) = CTX.get() else { return };
     let mut local = ctx.local.lock().unwrap();
-    let canvas = match local.client {
+    match local.client {
         Some(client) => {
-            let sh = ctx.shared.lock().unwrap();
-            let boxes = sh.controller.visible();
-            // Boxes are relative to the game's client area; the canvas is too.
-            paint::render(&boxes, Rect { x: 0, y: 0, w: client.w, h: client.h }, sh.style, sh.thickness).map(|c| (c, client))
+            let (boxes, style, thickness) = {
+                let sh = ctx.shared.lock().unwrap();
+                (sh.controller.visible(), sh.style, sh.thickness)
+            };
+            local.look = Some((style, thickness));
+            local.painted_over = Some(client);
+            for f in &mut local.fading {
+                f.wanted = boxes.contains(&f.boxed);
+            }
+            for b in boxes {
+                if !local.fading.iter().any(|f| f.boxed == b) {
+                    local.fading.push(Fading { boxed: b, alpha: 0, wanted: true });
+                }
+            }
         }
-        None => {
-            // No game window to draw over: nothing to fade, just go.
-            local.canvas = None;
-            local.alpha = 0;
-            None
-        }
-    };
-    match canvas {
-        Some(new) => {
-            local.canvas = Some(new);
-            local.target = 255;
-        }
-        None => local.target = 0,
+        // No game window to draw over: nothing to fade, just go.
+        None => local.fading.clear(),
     }
     fade(hwnd, &mut local);
 }
@@ -868,17 +1049,18 @@ unsafe fn fade(hwnd: HWND, local: &mut Local) {
     let now = now_ms();
     let elapsed = now.saturating_sub(local.faded_at).min(50) as u32;
     local.faded_at = now;
-    if local.alpha < local.target {
-        local.alpha = (local.alpha as u32 + (255 * elapsed / FADE_IN_MS).max(1)).min(255) as u8;
-    } else if local.alpha > local.target {
-        local.alpha = (local.alpha as u32).saturating_sub((255 * elapsed / FADE_OUT_MS).max(1)) as u8;
+    for f in &mut local.fading {
+        f.alpha = if f.wanted {
+            (f.alpha as u32 + (255 * elapsed / FADE_IN_MS).max(1)).min(255) as u8
+        } else {
+            (f.alpha as u32).saturating_sub((255 * elapsed / FADE_OUT_MS).max(1)) as u8
+        };
     }
-    if local.alpha == 0 && local.target == 0 {
-        local.canvas = None;
-    }
-    match &local.canvas {
+    local.fading.retain(|f| f.wanted || f.alpha > 0);
+    let canvas = local.painted_over.and_then(|client| compose(&local.fading, client, local.look.unwrap_or((BoxStyle::Outline, 2))).map(|c| (c, client)));
+    match canvas {
         Some((canvas, client)) => {
-            blit(hwnd, canvas, *client, local.alpha);
+            blit(hwnd, &canvas, client, 255);
             if !local.shown {
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 local.shown = true;
@@ -893,11 +1075,45 @@ unsafe fn fade(hwnd: HWND, local: &mut Local) {
             }
         }
     }
-    if local.canvas.is_some() && local.alpha != local.target {
+    if local.fading.iter().any(|f| f.alpha != if f.wanted { 255 } else { 0 }) {
         SetTimer(Some(hwnd), TIMER_FADE, FADE_STEP_MS, None);
     } else {
         let _ = KillTimer(Some(hwnd), TIMER_FADE);
     }
+}
+
+/// Paints every box at its own opacity onto one canvas.
+fn compose(fading: &[Fading], client: Rect, (style, thickness): (BoxStyle, u8)) -> Option<paint::Canvas> {
+    let bounds = Rect { x: 0, y: 0, w: client.w, h: client.h };
+    let all: Vec<HighlightBox> = fading.iter().filter(|f| f.alpha > 0).map(|f| f.boxed).collect();
+    let area = paint::union(&all, bounds)?;
+    let mut out = paint::Canvas { x: area.x, y: area.y, w: area.w, h: area.h, pixels: vec![0; area.w as usize * area.h as usize] };
+    for f in fading.iter().filter(|f| f.alpha > 0) {
+        let Some(one) = paint::render(&[f.boxed], bounds, style, thickness) else {
+            continue;
+        };
+        let a = f.alpha as u32;
+        for y in 0..one.h {
+            let oy = one.y + y - area.y;
+            if oy < 0 || oy >= area.h {
+                continue;
+            }
+            for x in 0..one.w {
+                let ox = one.x + x - area.x;
+                let p = one.pixels[(y * one.w + x) as usize];
+                if p == 0 || ox < 0 || ox >= area.w {
+                    continue;
+                }
+                // Premultiplied colour: every channel, alpha included, scales together.
+                let scaled = (0..4).fold(0u32, |acc, k| acc | ((((p >> (k * 8)) & 0xFF) * a / 255) << (k * 8)));
+                let dst = &mut out.pixels[(oy * area.w + ox) as usize];
+                if (scaled >> 24) >= (*dst >> 24) {
+                    *dst = scaled;
+                }
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Puts a painted image on the overlay window at the given overall opacity.

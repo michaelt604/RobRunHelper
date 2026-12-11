@@ -30,6 +30,21 @@ impl CanonicalTile {
         }
         h
     }
+
+    /// True when `other` is the same picture give or take a few levels: what the world
+    /// moving faintly behind a see-through panel does to a tile that did not change.
+    pub fn close_to(&self, other: &CanonicalTile) -> bool {
+        if self.cols != other.cols || self.rows != other.rows || self.half.px.len() != other.half.px.len() || self.half.px.is_empty() {
+            return false;
+        }
+        let (mut sum, mut worst) = (0f32, 0f32);
+        for (a, b) in self.half.px.iter().zip(&other.half.px) {
+            let d = (a - b).abs();
+            sum += d;
+            worst = worst.max(d);
+        }
+        sum / (self.half.px.len() as f32) <= 4.0 && worst <= 28.0
+    }
 }
 
 #[derive(Clone)]

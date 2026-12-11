@@ -519,6 +519,9 @@ impl Detection {
 /// A match must score at least this, and beat the runner-up by `MIN_MARGIN`, to count.
 pub const MIN_SCORE: f32 = 0.72;
 pub const MIN_MARGIN: f32 = 0.12;
+/// A match below `MIN_SCORE` still counts at this score with this lead over the runner-up.
+pub const LOW_SCORE: f32 = 0.60;
+pub const LOW_SCORE_MARGIN: f32 = 0.18;
 
 /// What a tile looked like when its box was drawn, to notice later that it has changed
 /// or moved. Cheap enough to check several times a second.
@@ -657,11 +660,22 @@ const STRONG_SCORE: f32 = 0.90;
 const STRONG_MARGIN: f32 = 0.04;
 
 /// Finds and names the items in a frame. Keeps a cache so tiles that look exactly the
-/// same as last time are not matched again.
+/// same as last time are not matched again, and remembers what stood where, so a tile
+/// that only shifted a few levels (the world behind the see-through panels) is not
+/// matched again either.
 pub struct Detector {
     templates: TemplateSet,
     collection: HashSet<String>,
     cache: HashMap<u64, Option<Match>>,
+    /// What the last look saw at each place: the shrunk tile and what it matched.
+    recent: Vec<(Rect, matcher::CanonicalTile, Option<Match>)>,
+    /// Threads that name tiles side by side.
+    threads: usize,
+}
+
+/// How many threads name tiles at once: half the cores, so the game keeps the rest.
+fn matching_threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 6)
 }
 
 impl Detector {
@@ -669,7 +683,12 @@ impl Detector {
     /// `gamefiles::icons::build_templates`) and loads the list of collection items.
     pub fn new(templates: &[u8]) -> Result<Self, String> {
         let templates = TemplateSet::load(templates)?;
-        Ok(Self { templates, collection: crate::collections::collection_item_ids(), cache: HashMap::new() })
+        Ok(Self { templates, collection: crate::collections::collection_item_ids(), cache: HashMap::new(), recent: Vec::new(), threads: matching_threads() })
+    }
+
+    /// Names tiles on this many threads at once (1 for one at a time).
+    pub fn set_threads(&mut self, n: usize) {
+        self.threads = n.max(1);
     }
 
     /// Changes which items count as collection items (get a box), for hidden sets.
@@ -683,36 +702,61 @@ impl Detector {
 
     /// Like `detect`, but stops naming new tiles once `budget` has passed and says so in
     /// `complete`. Tiles named so far are remembered, so calling again finishes the job.
-    /// Keeps one look short however much is on screen.
     pub fn detect_within(&mut self, f: &Frame, budget: Option<std::time::Duration>) -> Detection {
         let started = std::time::Instant::now();
-        let Some(mut grid) = find_tiles(f) else { return Detection { complete: true, ..Detection::default() } };
+        let Some(mut grid) = find_tiles(f) else {
+            return Detection { complete: true, ..Detection::default() };
+        };
         // No real menu shows this many tiles; something else on screen resembles a grid.
         let mut complete = grid.tiles.len() <= MAX_TILES;
         grid.tiles.truncate(MAX_TILES);
         if self.cache.len() > 4000 {
             self.cache.clear();
         }
-        let mut items = Vec::new();
-        let mut rated = 0;
-        let mut unsure = Vec::new();
-        for t in &grid.tiles {
-            let Some(rarity) = tile_rarity(f, t) else { continue };
-            rated += 1;
-            let canon = matcher::canonical_tile(f, t);
-            let key = canon.key();
-            let found = match self.cache.get(&key) {
-                Some(found) => *found,
-                None if budget.is_some_and(|b| started.elapsed() >= b) => {
-                    complete = false;
-                    continue;
-                }
-                None => {
-                    let found = self.templates.best(&canon);
-                    self.cache.insert(key, found);
-                    found
-                }
+        // First every tile with an item is shrunk and looked up; what is left is matched
+        // on several threads at once, in rounds, so a time budget can still stop it.
+        let mut tiles: Vec<(usize, Rarity, matcher::CanonicalTile, Option<Option<Match>>)> = Vec::new();
+        for (i, t) in grid.tiles.iter().enumerate() {
+            let Some(rarity) = tile_rarity(f, t) else {
+                continue;
             };
+            let canon = matcher::canonical_tile(f, t);
+            let known =
+                self.cache.get(&canon.key()).copied().or_else(|| self.recent.iter().find(|(r, c, _)| *r == t.rect && c.close_to(&canon)).map(|(_, _, m)| *m));
+            tiles.push((i, rarity, canon, known));
+        }
+        let todo: Vec<usize> = (0..tiles.len()).filter(|&k| tiles[k].3.is_none()).collect();
+        let round = self.threads * 4;
+        for chunk in todo.chunks(round.max(1)) {
+            if budget.is_some_and(|b| started.elapsed() >= b) {
+                complete = false;
+                break;
+            }
+            let templates = &self.templates;
+            let per = chunk.len().div_ceil(self.threads);
+            let found: Vec<Option<Match>> = if self.threads <= 1 || chunk.len() <= 1 {
+                chunk.iter().map(|&k| templates.best(&tiles[k].2)).collect()
+            } else {
+                let tiles = &tiles;
+                std::thread::scope(|s| {
+                    let handles: Vec<_> =
+                        chunk.chunks(per).map(|part| s.spawn(move || part.iter().map(|&k| templates.best(&tiles[k].2)).collect::<Vec<_>>())).collect();
+                    handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+                })
+            };
+            for (&k, m) in chunk.iter().zip(found) {
+                self.cache.insert(tiles[k].2.key(), m);
+                tiles[k].3 = Some(m);
+            }
+        }
+        let mut items = Vec::new();
+        let rated = tiles.len();
+        let mut unsure = Vec::new();
+        let mut recent = Vec::with_capacity(tiles.len());
+        for (i, rarity, canon, found) in tiles {
+            let t = &grid.tiles[i];
+            let Some(found) = found else { continue };
+            recent.push((t.rect, canon, found));
             if let Some(m) = found {
                 let id = self.templates.id(m.index).to_string();
                 let collection = self.collection.contains(&id);
@@ -723,7 +767,9 @@ impl Detector {
                 let margin = m.score - m.runner_up;
                 let same_kind = m.runner_up_index.is_some_and(|i| self.collection.contains(self.templates.id(i)) == collection);
                 let clear = margin >= MIN_MARGIN || (same_kind && margin >= 0.0) || (m.score >= STRONG_SCORE && margin >= STRONG_MARGIN);
-                if m.score >= MIN_SCORE && clear {
+                // A weaker match still counts when nothing else comes close: at some screen
+                // sizes a few icons (night-vision goggles) never score higher once shrunk.
+                if (m.score >= MIN_SCORE && clear) || (m.score >= LOW_SCORE && margin >= LOW_SCORE_MARGIN) {
                     let count = stacks::read_count(f, t.rect, grid.slot as f32);
                     items.push(SeenItem { id, rect: t.rect, rarity, score: m.score, collection, count });
                 } else {
@@ -731,6 +777,7 @@ impl Detector {
                 }
             }
         }
+        self.recent = recent;
         Detection { grid: grid.tiles.iter().map(|t| t.rect).collect(), inventory_open: true, items, tiles: grid.tiles.len(), rated, slot: grid.slot as f32, complete, panel: grid.panel, unsure }
     }
 }

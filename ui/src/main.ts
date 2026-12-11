@@ -117,7 +117,7 @@ function timerCard(t: TimerView): string {
     ? `<h2>${t.title}</h2>`
     : `<input class="name hd" aria-label="Grow room name" maxlength="40" data-c="room-name" data-n="${t.room}">`;
   return `<section class="card">
-    <div class="row">${title}${run?.auto ? '<span class="pill">Started automatically</span>' : ""}</div>
+    <div class="row timer-head">${title}${run?.auto ? '<span class="pill">Started automatically</span>' : ""}</div>
     <div class="muted">${label}</div>
     <div class="num big ${done ? "gold" : ""}">${readout}</div>
     <div class="bar"><div style="width:${pct}%"></div></div>
@@ -310,8 +310,11 @@ function labGear(): string {
 }
 
 const TIERS: [Tier, string][] = [["basic", "Basic"], ["additional", "Additional"], ["special", "Special"], ["top", "Top tier"]];
-/// Which tier of sets the Collections page shows. Not saved.
-let collTier: Tier = "basic";
+/// Which tier of sets the Collections page shows: the one picked, or until then the
+/// shown tier holding the set closest to done. Not saved.
+let collPicked: Tier | null = null;
+/// Whether the Containers list also lists containers holding no collection items.
+let showEmptyContainers = false;
 /// Pictures of the collection items by item id, from the app's own thumbnails.
 let itemIcons: Record<string, string> = {};
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -349,6 +352,9 @@ const hiddenSet = (s: SetProgress) => `<div class="row field"><span class="muted
 
 function pageCollections(): string {
   const st = snap.state.settings, h = st.highlight, c = snap.collections;
+  const collTier: Tier = collPicked ?? c.sets.find((s) => !s.hidden && !st.hidden_tiers.includes(s.tier))?.tier ?? "basic";
+  // Chosen once there is something counted, so the page does not jump while being read.
+  if (c.containers.length) collPicked = collTier;
   const tierButtons = TIERS.map(([key, label]) => {
     const packs = c.sets.filter((s) => s.tier === key && !s.hidden).reduce((n, s) => n + s.packs, 0);
     const off = st.hidden_tiers.includes(key);
@@ -358,7 +364,9 @@ function pageCollections(): string {
   const tierName = TIERS.find(([k]) => k === collTier)![1];
   const inTier = c.sets.filter((s) => s.tier === collTier);
   const hiddenSets = inTier.filter((s) => s.hidden);
-  const containers = c.containers.map((k) => `<div class="row field">
+  const empty = c.containers.filter((k) => k.items === 0 && k.kind !== "bag").length;
+  const listed = c.containers.filter((k) => showEmptyContainers || k.items > 0 || k.kind === "bag");
+  const containers = listed.map((k) => `<div class="row field">
       <span class="grow"><input class="name" aria-label="Container name" maxlength="40" placeholder="${esc(k.label)}" data-c="container-name" data-n="${k.id}">
         <span class="muted">${k.items} collection ${k.items === 1 ? "item" : "items"}, seen ${ago(k.seen_ms)}</span></span>
       <button class="btn" data-a="container-forget" data-n="${k.id}" aria-label="Forget ${esc(k.label)}">Forget</button></div>`).join("");
@@ -386,7 +394,8 @@ function pageCollections(): string {
         ${TIERS.map(([k, label]) => sw(label, !st.hidden_tiers.includes(k), "tier-toggle", k)).join("")}
         ${st.hotkeys ? `<div>${snap.boxes_hidden ? "Boxes are hidden. " : ""}Show or hide all boxes ${key("Alt")}+${key("F")}</div>` : ""}
       </section>
-      ${c.containers.length ? `<section class="card"><h2>Containers</h2>${containers}</section>` : ""}
+      ${c.containers.length ? `<section class="card"><h2>Containers</h2>${containers}
+        ${empty ? `<button class="btn" data-a="containers-empty">${showEmptyContainers ? "Hide" : "Show"} ${empty} with no collection items</button>` : ""}</section>` : ""}
       <section class="card">
         <h2>Overlay test</h2>
         <div class="muted">Draws sample boxes on the bag grid instead of real items, to check that clicks pass through and that boxes vanish the moment you scroll.</div>
@@ -685,7 +694,8 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
   "tier-show": (d) => edit((s) => { s.settings.hidden_tiers = s.settings.hidden_tiers.filter((x) => x !== d.k); }),
   "set-hide": (d) => edit((s) => { const n = Number(d.n); if (!s.settings.hidden_sets.includes(n)) s.settings.hidden_sets.push(n); }),
   "set-show": (d) => edit((s) => { s.settings.hidden_sets = s.settings.hidden_sets.filter((x) => x !== Number(d.n)); }),
-  "coll-tier": (d) => { collTier = d.k as Tier; render(); },
+  "coll-tier": (d) => { collPicked = d.k as Tier; render(); },
+  "containers-empty": () => { showEmptyContainers = !showEmptyContainers; render(); },
   "container-forget": (d) => void call("container_forget", { id: Number(d.n) }),
   "overlay-test": () => void call("overlay_test", { on: !snap.overlay_test }),
   "setup-open": () => { setupOpen = true; setupGo(0); render(); },

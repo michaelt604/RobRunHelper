@@ -209,6 +209,13 @@ nav[hidden] { display: none; }
 .sdot { white-space: nowrap; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; background: none; border: 0; border-bottom: 3px solid #3a3b37; color: var(--muted); cursor: pointer; text-align: left;
   font-family: "Bahnschrift Condensed", "Barlow Condensed", "Arial Narrow", sans-serif; font-style: italic; text-transform: uppercase; font-size: 17px; }
 .sdot .num { font-size: 22px; font-style: normal; }
+.sdot { min-width: 0; overflow: hidden; }
+.sdot span:not(.num) { overflow: hidden; text-overflow: ellipsis; }
+/* Narrow window: only the current step keeps its name, the rest show their number. */
+@media (max-width: 960px) {
+  .sdots { grid-template-columns: repeat(6, auto); justify-content: start; }
+  .sdot:not([aria-current="step"]) span:not(.num) { display: none; }
+}
 .sdot[aria-current="step"] { color: var(--text); border-bottom-color: var(--gold); }
 .sdot[aria-current="step"] .num { color: var(--gold); }
 .setup-body { min-height: 340px; }
@@ -222,6 +229,10 @@ nav[hidden] { display: none; }
 .check .mark { flex: none; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; }
 .check.ok .mark { background: #1f4a2b; color: var(--uncommon); }
 .check.bad .mark { background: #4a2a20; color: var(--warn); }
+.check.unknown .mark { background: #3a3b37; color: var(--muted); }
+/* A timer's name and its "Started automatically" note: the note moves under a long name. */
+.timer-head { flex-wrap: wrap; }
+.timer-head input.name { flex: 1 1 220px; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
 .stack-s { display: flex; flex-direction: column; gap: 6px; }
 .stack-s .hd { font-size: 17px; color: var(--muted); }

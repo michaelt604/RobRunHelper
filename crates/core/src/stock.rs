@@ -163,6 +163,11 @@ pub struct Container {
 }
 
 impl Container {
+    /// How many things it holds, named or not.
+    pub fn held(&self) -> u32 {
+        self.rows.values().flatten().map(|c| c.count).sum()
+    }
+
     /// How many of each item it holds.
     pub fn totals(&self) -> BTreeMap<&str, u32> {
         let mut out = BTreeMap::new();
@@ -185,13 +190,72 @@ impl Container {
         (same, differs)
     }
 
+    /// How much a view of a container that just opened (so it shows the top of the list)
+    /// looks like this one, from 0 to 1: tiles in the same place holding the same item,
+    /// over the tiles either of them has there. Whole rows are not compared, because one
+    /// shared item (a stack of ammo in the first slot, say) would make two different
+    /// storages look the same. Unnamed tiles fit any item, but at least one named item
+    /// must agree unless neither side has any.
+    /// The game may also open a container where it was last scrolled to, so every place
+    /// in the remembered list is tried. Returns the likeness and the row at the top.
+    fn likeness(&self, view: &PanelView) -> (f32, i32) {
+        let lowest = self.rows.keys().next().copied().unwrap_or(0);
+        let highest = self.rows.keys().next_back().copied().unwrap_or(0);
+        let mut best = (self.likeness_at(view, 0, 1), 0);
+        // Away from the top, a lone item lining up by chance is too likely: two must agree.
+        for top in (lowest - view.rows.len() as i32 + 1)..=highest {
+            let l = self.likeness_at(view, top, 2);
+            if l > best.0 {
+                best = (l, top);
+            }
+        }
+        best
+    }
+
+    fn likeness_at(&self, view: &PanelView, top: i32, min_named: u32) -> f32 {
+        let (mut matched, mut named_matched, mut mine, mut theirs, mut named) = (0u32, 0u32, 0u32, 0u32, 0u32);
+        for (i, row) in view.rows.iter().enumerate() {
+            let known = self.rows.get(&(top + i as i32));
+            mine += known.map_or(0, |k| k.len() as u32);
+            theirs += row.len() as u32;
+            named += known.map_or(0, |k| k.iter().filter(|c| c.item != "?").count() as u32);
+            named += row.iter().filter(|c| c.item != "?").count() as u32;
+            for c in row {
+                if let Some(k) = known.and_then(|k| k.iter().find(|k| k.col == c.col)) {
+                    if k.item == c.item && c.item != "?" {
+                        matched += 1;
+                        named_matched += 1;
+                    } else if k.item == "?" || c.item == "?" {
+                        matched += 1;
+                    }
+                }
+            }
+        }
+        if matched == 0 || (named_matched < min_named.min(named) && named > 0) {
+            return 0.0;
+        }
+        matched as f32 / mine.max(theirs) as f32
+    }
+
+    /// Files a view of a container open next to the bag, which has gained `bag_gained`
+    /// things since the container was opened.
+    fn take_beside_bag(&mut self, view: &PanelView, bag_gained: u32, now_ms: u64) {
+        if view.rows.len() >= 3 && view.is_empty() {
+            // Nothing in sight: either it was emptied ("Take all") or the list was scrolled
+            // to where it holds nothing. Only the first moves things into the bag, so it is
+            // forgotten only when the bag grew by about as much as it held.
+            if bag_gained > 0 && 2 * bag_gained >= self.held() {
+                self.rows.clear();
+            }
+            self.seen_ms = now_ms;
+        } else {
+            self.take(view, now_ms);
+        }
+    }
+
     /// Files a new view: finds where in the list it sits and replaces those rows.
     fn take(&mut self, view: &PanelView, now_ms: u64) {
         self.seen_ms = now_ms;
-        if view.rows.len() >= 3 && view.is_empty() {
-            // Several rows in view and nothing in any of them: it was emptied ("Take all").
-            self.rows.clear();
-        }
         if self.rows.is_empty() {
             self.top = 0;
         } else {
@@ -272,13 +336,15 @@ struct Open {
     /// The kind of container on the left, when a container use opened this inventory.
     left_kind: Option<ContainerKind>,
     left: Option<u32>,
+    /// How many things the bag held at the first look, to tell "Take all" from scrolling.
+    bag_start: Option<u32>,
 }
 
 /// A container use counts for an inventory that opens within this long after it.
 const USE_TO_OPEN_MS: u64 = 8_000;
 /// Most containers remembered; the one not seen for longest makes room.
 pub const MAX_CONTAINERS: usize = 24;
-/// Share of a view's rows that must agree with a remembered container to be that container.
+/// How alike (`Container::likeness`) a view and a remembered container must be to be the same one.
 const SAME_CONTAINER: f32 = 0.5;
 
 impl Stock {
@@ -333,6 +399,7 @@ impl Stock {
             bag: None,
             left_kind: self.last_use.filter(|(_, at)| self.in_settlement && now_ms.saturating_sub(*at) <= USE_TO_OPEN_MS).map(|(k, _)| k),
             left: None,
+            bag_start: None,
         });
         // A container that was empty when opened gets its entry once something is put in.
         if open.bag.is_none() {
@@ -341,13 +408,16 @@ impl Stock {
         if let (None, Some(kind), true) = (open.left, open.left_kind, views.len() >= 2) {
             open.left = self.resolve(kind, &views[0]);
         }
-        self.open = Some(open);
+        let mut bag_now = None;
         if let Some(c) = open.bag.and_then(|id| self.containers.iter_mut().find(|c| c.id == id)) {
             c.take(bag_view, now_ms);
+            bag_now = Some(c.held());
         }
+        let bag_start = *open.bag_start.get_or_insert(bag_now.unwrap_or(0));
+        self.open = Some(open);
         if let (Some(id), true) = (open.left, views.len() >= 2) {
             if let Some(c) = self.containers.iter_mut().find(|c| c.id == id) {
-                c.take(&views[0], now_ms);
+                c.take_beside_bag(&views[0], bag_now.unwrap_or(0).saturating_sub(bag_start), now_ms);
             }
         }
         // Nothing is kept for a container with nothing in it.
@@ -364,18 +434,16 @@ impl Stock {
                 return Some(c.id);
             }
         } else {
-            let filled = view.rows.iter().filter(|r| !r.is_empty()).count() as f32;
-            let mut best: Option<(u32, f32)> = None;
+            let mut best: Option<(u32, f32, i32)> = None;
             for c in self.containers.iter().filter(|c| c.kind == kind) {
-                let (same, _) = c.agreement(view, 0);
-                let share = if filled > 0.0 { same as f32 / filled } else { 0.0 };
-                if share >= SAME_CONTAINER && best.is_none_or(|(_, s)| share > s) {
-                    best = Some((c.id, share));
+                let (share, top) = c.likeness(view);
+                if share >= SAME_CONTAINER && best.is_none_or(|(_, s, _)| share > s) {
+                    best = Some((c.id, share, top));
                 }
             }
-            if let Some((id, _)) = best {
+            if let Some((id, _, top)) = best {
                 if let Some(c) = self.containers.iter_mut().find(|c| c.id == id) {
-                    c.top = 0;
+                    c.top = top;
                 }
                 return Some(id);
             }
@@ -481,8 +549,38 @@ mod tests {
         let mut c = container();
         c.take(&view(&[A, B, C]), 1);
         c.take(&view(&[C, D, E]), 2);
-        c.take(&view(&[&[], &[], &[]]), 3);
+        // "Take all": the bag gained what the storage held.
+        c.take_beside_bag(&view(&[&[], &[], &[]]), 40, 3);
         assert!(c.rows.is_empty());
+    }
+
+    #[test]
+    fn scrolling_to_empty_rows_keeps_what_is_above() {
+        let mut c = container();
+        c.take_beside_bag(&view(&[A, B, C]), 0, 1);
+        let before = c.totals().values().sum::<u32>();
+        // Scrolled to the bottom of a big storage where nothing is kept.
+        c.take_beside_bag(&view(&[&[], &[], &[], &[]]), 0, 2);
+        assert_eq!(c.totals().values().sum::<u32>(), before);
+        // A single item moved to the bag meanwhile is not a "Take all" either.
+        c.take_beside_bag(&view(&[&[], &[], &[], &[]]), 1, 3);
+        assert_eq!(c.totals().values().sum::<u32>(), before);
+        // And scrolling back up still lines up.
+        c.take_beside_bag(&view(&[B, C, D]), 0, 4);
+        c.take_beside_bag(&view(&[A, B, C]), 0, 5);
+        assert_eq!(c.totals()["ring_5"], 1);
+    }
+
+    #[test]
+    fn a_storage_opened_where_it_was_scrolled_to_is_known_again() {
+        let mut s = Stock::default();
+        let first = view(&[A, B, C, D]);
+        let a = open(&mut s, ContainerKind::Storage, &first, 1);
+        let a2 = open(&mut s, ContainerKind::Storage, &view(&[C, D, &[], &[]]), 2);
+        assert_eq!(a2, a, "rows further down, two named items agree");
+        let c = s.containers.iter().find(|c| Some(c.id) == a).unwrap();
+        assert_eq!(c.totals()["laptop_6"], 1, "the same row was not filed twice");
+        assert_eq!((c.totals()["ring_5"], c.totals()["alcohol_box_1"]), (1, 20));
     }
 
     #[test]
@@ -507,4 +605,41 @@ mod tests {
         assert_eq!(kind("[Info] Use target: hint_targetname_trunk via CarTrunkTargetProvider"), Some(ContainerKind::Trunk));
         assert_eq!(kind("[Info] Use target: cupboard_name via ContainerTargetProvider"), None);
     }
+
+    fn open(s: &mut Stock, kind: ContainerKind, view: &PanelView, t: u64) -> Option<u32> {
+        s.on_container_used(kind, t);
+        let id = s.resolve(kind, view);
+        if let Some(c) = id.and_then(|id| s.containers.iter_mut().find(|c| c.id == id)) {
+            c.take(view, t);
+        }
+        id
+    }
+
+    #[test]
+    fn two_storages_sharing_one_item_are_kept_apart() {
+        let mut s = Stock::default();
+        let first = view(&[&[(0, "rifle_ammo_1", 360), (1, "ring_5", 1), (2, "watch_3", 1)], D, &[], &[]]);
+        let second = view(&[&[(0, "rifle_ammo_1", 120)], &[], &[(3, "alcohol_6", 1)], &[]]);
+        let a = open(&mut s, ContainerKind::Storage, &first, 1);
+        let b = open(&mut s, ContainerKind::Storage, &second, 2);
+        assert_ne!(a, b);
+        let ring: u32 = s.containers.iter().map(|c| c.totals().get("ring_5").copied().unwrap_or(0)).sum();
+        assert_eq!((s.containers.len(), ring), (2, 1), "the first storage keeps its ring");
+        // Tiles that could not be named are not enough to call it a storage with named items.
+        let unnamed = view(&[&[(0, "?", 1)], &[(0, "?", 1)], &[], &[]]);
+        assert!(![a, b].contains(&open(&mut s, ContainerKind::Storage, &unnamed, 3)));
+    }
+
+    #[test]
+    fn a_storage_is_known_again_after_things_were_moved() {
+        let mut s = Stock::default();
+        let before = view(&[&[(0, "ring_5", 1), (1, "watch_3", 1), (2, "laptop_6", 1)], &[(0, "alcohol_6", 2), (1, "necklace_4", 1)], &[]]);
+        let a = open(&mut s, ContainerKind::Storage, &before, 1);
+        open(&mut s, ContainerKind::Storage, &view(&[&[(0, "cigar_2", 1)], &[], &[]]), 2);
+        // One item taken out and two put in since.
+        let after = view(&[&[(0, "ring_5", 1), (2, "laptop_6", 1), (3, "earrings_2", 1)], &[(0, "alcohol_6", 2), (1, "necklace_4", 1), (2, "condoms_5", 1)], &[]]);
+        assert_eq!(open(&mut s, ContainerKind::Storage, &after, 3), a);
+        assert_eq!(s.containers.len(), 2);
+    }
 }
+
