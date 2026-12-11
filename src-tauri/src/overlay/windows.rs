@@ -226,6 +226,15 @@ unsafe fn grab(src: Rect, dw: i32, dh: i32) -> Option<Shot> {
     if dw <= 0 || dh <= 0 {
         return None;
     }
+    // Straight from the game's own frames where Windows.Graphics.Capture runs.
+    if dw == src.w && dh == src.h {
+        let origin = *CLIENT_ORIGIN.lock().unwrap();
+        if let Some((ox, oy)) = origin {
+            if let Some(data) = super::capture::copy(Rect { x: src.x - ox, y: src.y - oy, ..src }) {
+                return Some(Shot { w: dw, h: dh, data });
+            }
+        }
+    }
     let screen = GetDC(None);
     let shot = SURFACES.with_borrow_mut(|list| {
         let i = surface(list, screen, dw, dh)?;
@@ -244,6 +253,9 @@ unsafe fn grab(src: Rect, dw: i32, dh: i32) -> Option<Shot> {
 }
 
 static CTX: OnceLock<Ctx> = OnceLock::new();
+/// Where the game's client area starts on screen, for turning screen coordinates into
+/// coordinates in the game's own frames.
+static CLIENT_ORIGIN: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 
 /// What the overlay thread is doing, for the log if it ever stops responding.
 #[derive(Clone, Copy, PartialEq)]
@@ -287,6 +299,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>) -> WindowHandle {
     std::thread::Builder::new()
         .name("overlay".into())
         .spawn(move || unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
             let _ = CTX.set(Ctx { shared: shared.clone(), local: Mutex::new(Local::default()), worker: Mutex::new(None) });
             spawn_watchdog();
             let hwnd = create_window();
@@ -495,6 +508,9 @@ fn spawn_worker(shared: Arc<Mutex<Shared>>, hwnd: isize) -> Option<mpsc::Sender<
     std::thread::Builder::new()
         .name("recognition".into())
         .spawn(move || {
+            unsafe {
+                let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
+            }
             let mut w = Worker::default();
             while let Ok(mut ask) = rx.recv() {
                 // Only the newest request matters.
@@ -627,6 +643,12 @@ impl Worker {
             self.detail = Some(detail);
         }
         crate::log::debug_frame(shot.w, shot.h, &shot.data);
+        crate::log::record_frame(
+            shot.w,
+            shot.h,
+            &shot.data,
+            &format!("{}\t{} tiles\t{} named\t{} collection\t{}", if found.inventory_open { "open" } else { "closed" }, found.tiles, found.items.len(), collection.len(), names.join(" ")),
+        );
 
         out.items = collection.iter().filter_map(|i| Some((HighlightBox { rect: i.rect, rarity: i.rarity }, i.id.clone(), Guard::of(&frame, i.rect)?))).collect();
         out.named = found.items.iter().map(|i| (i.rect, i.id.clone())).collect();
@@ -912,6 +934,8 @@ unsafe fn track(hwnd: HWND) {
         }
         local.game_hwnd = 0;
         local.client = None;
+        super::capture::stop();
+        *CLIENT_ORIGIN.lock().unwrap() = None;
         local.kept.clear();
         local.look_gen += 1;
         local.busy = None;
@@ -946,6 +970,10 @@ unsafe fn track(hwnd: HWND) {
         crate::health::watch::game_height(client.map(|c| c.h));
     }
     local.client = client;
+    *CLIENT_ORIGIN.lock().unwrap() = client.map(|c| (c.x, c.y));
+    if let (true, Some(c)) = (focused, client) {
+        super::capture::start(local.game_hwnd, c);
+    }
 
     // Look at the screen only while the game is in front.
     let mut menu_open = false;

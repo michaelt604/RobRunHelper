@@ -10,6 +10,8 @@ use rob_run_core::state::{BoxStyle, Settings};
 use std::sync::{Arc, Mutex};
 
 #[cfg(windows)]
+mod capture;
+#[cfg(windows)]
 mod windows;
 
 /// Called with what each settled look at an open inventory found, and with `None` when
