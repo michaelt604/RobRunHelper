@@ -27,6 +27,9 @@ pub fn spawn(app: AppHandle) {
             let log_path = crate::pc::player_log();
             note_game_log(&app, log_path.as_deref(), true);
             let mut log = log_path.clone().map(|path| catch_up(&app, path));
+            if let Some(path) = log_path.clone() {
+                spawn_menu_hint(app.clone(), path);
+            }
             loop {
                 if let Some(log) = log.as_mut() {
                     check_log(&app, log);
@@ -58,6 +61,33 @@ pub fn spawn(app: AppHandle) {
             }
         })
         .expect("background thread");
+}
+
+/// Watches the game's log closely while the game runs, and tells the overlay the moment
+/// the player uses something (a storage, a trunk, a loot spot), so the inventory that opens
+/// next is noticed on the very next check. Only the file's size is read between lines.
+fn spawn_menu_hint(app: AppHandle, path: PathBuf) {
+    let _ = std::thread::Builder::new().name("menu-hint".into()).spawn(move || {
+        let mut tail = LogTail::from_end(&path);
+        let mut size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        loop {
+            let ctx = app.state::<AppCtx>();
+            if !ctx.game_running.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+            let now = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if now == size {
+                continue;
+            }
+            size = now;
+            let lines = tail.read_new_lines().unwrap_or_default();
+            if lines.iter().any(|l| l.contains("Use target: ")) {
+                ctx.overlay.expect_menu();
+            }
+        }
+    });
 }
 
 /// Checks in a row (one every few seconds) with nothing to do before the app closes itself.

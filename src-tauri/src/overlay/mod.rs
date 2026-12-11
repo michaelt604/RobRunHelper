@@ -22,6 +22,9 @@ pub struct Shared {
     pub style: BoxStyle,
     pub thickness: u8,
     pub game_pid: Option<u32>,
+    /// Until when (overlay clock) a menu is about to open: the game log just said the
+    /// player used a container. The overlay checks for it on every round until then.
+    pub expect_until: u64,
     pub test_mode: bool,
     /// Boxes hidden with Alt+F until it is pressed again. Highlights themselves stay on.
     pub hidden: bool,
@@ -48,6 +51,7 @@ impl Overlay {
             style: settings.box_style,
             thickness: settings.box_thickness,
             game_pid: None,
+            expect_until: 0,
             test_mode: false,
             hidden: false,
             boxed: Some(rob_run_core::collections::boxed_item_ids(settings)),
@@ -89,6 +93,12 @@ impl Overlay {
                 sh.test_mode = false;
             }
         });
+    }
+
+    /// The game log says the player just used something that opens an inventory.
+    pub fn expect_menu(&self) {
+        let until = now_ms() + 2500;
+        self.update(|sh| sh.expect_until = until);
     }
 
     pub fn set_test_mode(&self, on: bool) {

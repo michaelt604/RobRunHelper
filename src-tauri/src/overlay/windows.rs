@@ -43,6 +43,10 @@ const TIMER_TRACK: usize = 1;
 const TIMER_SETTLE: usize = 2;
 /// How often the boxes are checked against the screen while a menu is open.
 const TRACK_MS: u32 = 50;
+/// The same while the wheel is turning.
+const TRACK_SCROLL_MS: u32 = 25;
+/// Most boxes remembered from earlier looks.
+const REMEMBER_MAX: usize = 400;
 /// A full look for new items runs on every this many checks (about once a second).
 const LOOK_EVERY: u32 = 20;
 /// Longest a box stays up while its tile looks changed and no look has said what is there
@@ -102,6 +106,15 @@ struct Local {
     session: u64,
     /// Counts the regular checks, so a full look can run on every few.
     ticks: u32,
+    /// How often the checks run now, in ms.
+    interval: u32,
+    /// Boxes from earlier looks this session. When a menu opens, every one whose tile looks
+    /// exactly as it did is shown at once, before any look has run.
+    remembered: Vec<Kept>,
+    /// Distance from one row of slots to the next, from the last look.
+    pitch: f32,
+    /// Boxes that slid with their rows since the last paint: old place, new place.
+    moves: Vec<(Rect, Rect)>,
     /// When the mouse wheel last turned.
     wheel_at: u64,
     /// Whether a menu with inventory panels was on screen at the last look.
@@ -127,6 +140,7 @@ struct Fading {
 }
 
 /// One box on screen.
+#[derive(Clone)]
 struct Kept {
     boxed: HighlightBox,
     /// The item in the tile, so a look can tell it from a different one put there.
@@ -436,6 +450,8 @@ enum Ask {
 struct Looked {
     gen: u64,
     inventory_open: bool,
+    /// Slot size the look read the grid at.
+    slot: f32,
     complete: bool,
     panel: [u8; 3],
     /// Every collection item, with what its tile looked like in the copy that was read.
@@ -507,7 +523,7 @@ impl Worker {
     /// Copies the game area and finds the collection items in it.
     unsafe fn look(&mut self, shared: &Mutex<Shared>, client: Rect, panel: Option<[u8; 3]>, gen: u64, session: u64) -> Looked {
         let mut out =
-            Looked { gen, inventory_open: false, complete: true, panel: panel.unwrap_or(rob_run_core::vision::PANEL_RGB), items: Vec::new(), named: Vec::new(), empty: Vec::new(), slots: Vec::new(), reset: false };
+            Looked { gen, inventory_open: false, slot: 0.0, complete: true, panel: panel.unwrap_or(rob_run_core::vision::PANEL_RGB), items: Vec::new(), named: Vec::new(), empty: Vec::new(), slots: Vec::new(), reset: false };
         if session != self.session {
             self.session = session;
             self.seen.clear();
@@ -571,6 +587,7 @@ impl Worker {
         let collection: Vec<_> = found.items.iter().filter(|i| i.collection).collect();
         crate::health::watch::look(found.inventory_open && found.tiles > 0);
         out.inventory_open = found.inventory_open;
+        out.slot = found.slot;
         out.complete = found.complete;
         out.panel = found.panel;
         let frame = frame.with_panel(found.panel);
@@ -663,6 +680,12 @@ unsafe fn looked(hwnd: HWND) {
         }
         return stage(Stage::Idle);
     }
+    if done.slot > 8.0 {
+        local.pitch = done.slot * (1.0 + rob_run_core::vision::GAP_RATIO as f32);
+    }
+    if done.reset {
+        local.remembered.clear();
+    }
     if done.inventory_open && Some(done.panel) != local.panel {
         learn_panel(&mut local, done.panel);
     }
@@ -718,7 +741,9 @@ unsafe fn looked(hwnd: HWND) {
                     match guard.check_in(&frame, area.x, area.y) {
                         GuardState::Broken => doubtful += 1,
                         _ => {
-                            local.kept.push(Kept { boxed, id, guard, suspect_since: None, slotless_since: None });
+                            let k = Kept { boxed, id, guard, suspect_since: None, slotless_since: None };
+                            remember(&mut local, &k);
+                            local.kept.push(k);
                             changed = true;
                         }
                     }
@@ -736,7 +761,7 @@ unsafe fn looked(hwnd: HWND) {
     let boxes: Vec<HighlightBox> = local.kept.iter().map(|k| k.boxed).collect();
     drop(local);
     if changed {
-        ctx.shared.lock().unwrap().controller.replace_boxes(boxes);
+        ctx.shared.lock().unwrap().controller.confirmed(boxes);
         stage(Stage::Paint);
         present(hwnd);
     }
@@ -768,6 +793,78 @@ fn boxed_area(kept: &[Kept], client: Rect) -> Option<Rect> {
     area_of(&kept.iter().map(|k| k.boxed.rect).collect::<Vec<_>>(), client)
 }
 
+/// Keeps a box for the next time a menu opens, in place of any old one at that place.
+fn remember(local: &mut Local, k: &Kept) {
+    local.remembered.retain(|r| !overlaps(r.boxed.rect, k.boxed.rect));
+    if local.remembered.len() >= REMEMBER_MAX {
+        local.remembered.remove(0);
+    }
+    local.remembered.push(k.clone());
+}
+
+/// A menu just opened: every remembered box whose tile looks exactly as it did gets its box
+/// back straight away. Returns true if any did.
+unsafe fn recall(local: &mut Local, c: Rect) -> bool {
+    let rects: Vec<Rect> = local.remembered.iter().map(|k| k.boxed.rect).collect();
+    let Some(area) = area_of(&rects, c) else { return false };
+    stage(Stage::Grab);
+    let part = grab(Rect { x: c.x + area.x, y: c.y + area.y, ..area }, area.w, area.h);
+    let panel = local.panel;
+    let Some(frame) = part.as_ref().and_then(Shot::frame).map(|f| panel.map_or(f, |p| f.with_panel(p))) else { return false };
+    let back: Vec<Kept> = local.remembered.iter().filter(|k| k.guard.check_in(&frame, area.x, area.y) == GuardState::Holds).cloned().collect();
+    let any = !back.is_empty();
+    for k in back {
+        if !local.kept.iter().any(|o| overlaps(o.boxed.rect, k.boxed.rect)) {
+            local.kept.push(k);
+        }
+    }
+    any
+}
+
+/// Notes that a box moved, joining it onto an earlier move of the same box this paint.
+fn local_move(moves: &mut Vec<(Rect, Rect)>, from: Rect, to: Rect) {
+    match moves.iter_mut().find(|(_, t)| *t == from) {
+        Some(m) => m.1 = to,
+        None => moves.push((from, to)),
+    }
+}
+
+/// After the wheel turned: how far the boxed tiles that changed moved up or down, found by
+/// trying every shift up to a few rows and keeping the one that fits the most of them.
+/// Returns the shift and, for every box, whether its tile is there at that shift.
+unsafe fn find_shift(kept: &[Kept], states: &[GuardState], c: Rect, pitch: f32) -> Option<(i32, Vec<bool>)> {
+    if pitch < 8.0 {
+        return None;
+    }
+    let moved: Vec<usize> = (0..kept.len()).filter(|&i| states[i] != GuardState::Holds).collect();
+    if moved.is_empty() {
+        return None;
+    }
+    let reach = (pitch * 5.0) as i32;
+    let rects: Vec<Rect> = moved.iter().map(|&i| kept[i].boxed.rect).collect();
+    let around = area_of(&rects, c)?;
+    let (y0, y1) = ((around.y - reach).max(0), (around.y + around.h + reach).min(c.h));
+    let area = Rect { x: around.x, y: y0, w: around.w, h: y1 - y0 };
+    stage(Stage::Grab);
+    let part = grab(Rect { x: c.x + area.x, y: c.y + area.y, ..area }, area.w, area.h)?;
+    let frame = part.frame()?;
+    // A few boxes are enough to find the shift; all are checked at it afterwards.
+    let probe: Vec<usize> = moved.iter().copied().take(6).collect();
+    let fits = |dy: i32| probe.iter().filter(|&&i| kept[i].guard.shifted(dy).check_in(&frame, area.x, area.y) != GuardState::Broken).count();
+    let mut best: Option<(usize, i32)> = None;
+    for dy in (-reach..=reach).step_by(2).filter(|d| *d != 0) {
+        let n = fits(dy);
+        if n > 0 && best.is_none_or(|(b, bd)| n > b || (n == b && dy.abs() < bd.abs())) {
+            best = Some((n, dy));
+        }
+    }
+    let (_, coarse) = best?;
+    let dy = [coarse - 1, coarse, coarse + 1].into_iter().filter(|d| *d != 0).max_by_key(|&d| (fits(d), -(d - coarse).abs()))?;
+    let all = (0..kept.len()).map(|i| moved.contains(&i) && kept[i].guard.shifted(dy).check_in(&frame, area.x, area.y) != GuardState::Broken).collect::<Vec<_>>();
+    // Half the probed boxes must agree, so one look-alike tile does not drag them all.
+    (fits(dy) * 2 >= probe.len()).then_some((dy, all))
+}
+
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
@@ -791,11 +888,11 @@ fn test_boxes(client: Rect) -> Vec<HighlightBox> {
 unsafe fn track(hwnd: HWND) {
     let Some(ctx) = CTX.get() else { return };
     stage(Stage::Track);
-    let (pid, test_mode) = {
-        let sh = ctx.shared.lock().unwrap();
-        (sh.game_pid, sh.test_mode)
-    };
     let now = now_ms();
+    let (pid, test_mode, expecting) = {
+        let sh = ctx.shared.lock().unwrap();
+        (sh.game_pid, sh.test_mode, now < sh.expect_until)
+    };
     let mut local = ctx.local.lock().unwrap();
 
     let Some(pid) = pid else {
@@ -831,6 +928,7 @@ unsafe fn track(hwnd: HWND) {
 
     if !local.listening {
         SetTimer(Some(hwnd), TIMER_TRACK, TRACK_IDLE_MS, None);
+        local.interval = TRACK_IDLE_MS;
         local.listening = true;
     }
     if local.game_hwnd == 0 || !IsWindow(Some(HWND(local.game_hwnd as *mut _))).as_bool() {
@@ -875,7 +973,7 @@ unsafe fn track(hwnd: HWND) {
                 // Then by colour, for menus laid out differently: a quarter-size copy is
                 // enough to tell whether panels of the known colour are up.
                 // During play that needs a copy of the whole screen, so only every third time.
-                None if !local.menu_open && local.ticks % 3 != 0 => false,
+                None if !local.menu_open && local.ticks % 3 != 0 && !expecting => false,
                 None => {
                     let small = grab(c, c.w / 4, c.h / 4);
                     let needed = if local.menu_open { MENU_STAYS_OPEN_SHARE } else { MENU_OPEN_SHARE };
@@ -908,7 +1006,32 @@ unsafe fn track(hwnd: HWND) {
                         // the wheel turned: those boxes go at once. Some tiles changing while
                         // others hold is a tooltip, the hover glow or the world behind the
                         // see-through panels: the boxes stay and a quick look decides.
-                        let at_once = (wheel && broken >= 1) || (broken >= 3 && broken == before);
+                        let mut states = states;
+                        // The wheel scrolled a grid: the boxes of the tiles that changed slide
+                        // with their rows, if their tiles turn up again a whole number of
+                        // pixels higher or lower. Those that left the view go.
+                        let mut slid = false;
+                        if wheel && broken >= 1 {
+                            if let Some((dy, fits)) = find_shift(&local.kept, &states, c, local.pitch) {
+                                let l = &mut *local;
+                                for (i, ok) in fits.into_iter().enumerate() {
+                                    if ok {
+                                        let k = &mut l.kept[i];
+                                        let to = Rect { y: k.boxed.rect.y + dy, ..k.boxed.rect };
+                                        local_move(&mut l.moves, k.boxed.rect, to);
+                                        k.boxed.rect = to;
+                                        k.guard = k.guard.shifted(dy);
+                                        states[i] = GuardState::Holds;
+                                        slid = true;
+                                    }
+                                }
+                            }
+                        }
+                        let at_once = wheel || (broken >= 3 && broken == before);
+                        if slid {
+                            broken = states.iter().filter(|s| **s == GuardState::Broken).count();
+                            local.fast_looks = local.fast_looks.max(1);
+                        }
                         let mut states = states.into_iter();
                         let mut new_suspects = false;
                         local.kept.retain_mut(|k| match states.next().unwrap_or(GuardState::Broken) {
@@ -939,7 +1062,7 @@ unsafe fn track(hwnd: HWND) {
                 // Every box at once: the grid itself moved. Hide and start over.
                 moved = true;
             } else {
-                let dropped = local.kept.len() != before;
+                let dropped = local.kept.len() != before || !local.moves.is_empty();
                 if dropped {
                     local.fast_looks = local.fast_looks.max(1);
                 }
@@ -973,6 +1096,9 @@ unsafe fn track(hwnd: HWND) {
             local.look_gen += 1;
             local.fast_looks = 4;
             if let Some(c) = client {
+                if recall(&mut local, c) {
+                    swap = Some(local.kept.iter().map(|k| k.boxed).collect());
+                }
                 request_look(ctx, &mut local, c);
             }
         } else {
@@ -984,21 +1110,38 @@ unsafe fn track(hwnd: HWND) {
         // The mouse wheel only matters while boxes can be up. Listening all the time would
         // wake this thread on every mouse movement for as long as the game runs.
         listen_for_wheel(hwnd, menu_open);
-        // Check often while a menu is up, so boxes react quickly; less often during play.
-        SetTimer(Some(hwnd), TIMER_TRACK, if menu_open { TRACK_MS } else { TRACK_IDLE_MS }, None);
     }
     local.menu_open = menu_open;
+    // Check often while a menu is up, so boxes react quickly, and more often still while the
+    // wheel scrolls, so boxes keep up with their rows; less often during play, unless the
+    // game log just said a menu is about to open.
+    let interval = if menu_open {
+        if now.saturating_sub(local.wheel_at) <= WHEEL_WINDOW_MS {
+            TRACK_SCROLL_MS
+        } else {
+            TRACK_MS
+        }
+    } else if expecting {
+        TRACK_MS
+    } else {
+        TRACK_IDLE_MS
+    };
+    if local.listening && interval != local.interval {
+        SetTimer(Some(hwnd), TIMER_TRACK, interval, None);
+        local.interval = interval;
+    }
     drop(local);
 
     {
         let mut sh = ctx.shared.lock().unwrap();
+        sh.controller.set_game_focused(focused && client.is_some(), now);
+        sh.controller.set_inventory_open(test_mode || menu_open, now);
         if moved {
             sh.controller.on_grid_motion(now);
         } else if let Some(boxes) = swap {
-            sh.controller.replace_boxes(boxes);
+            // Every box here was checked against the screen this round.
+            sh.controller.confirmed(boxes);
         }
-        sh.controller.set_game_focused(focused && client.is_some(), now);
-        sh.controller.set_inventory_open(test_mode || menu_open, now);
     }
     stage(Stage::Paint);
     present(hwnd);
@@ -1054,6 +1197,14 @@ unsafe fn present(hwnd: HWND) {
                 (sh.controller.visible(), sh.style, sh.thickness)
             };
             local.look = Some((style, thickness));
+            // Boxes that slid with their rows keep their opacity: they move, not fade.
+            // All at once: one box may move to where another was.
+            let moves = std::mem::take(&mut local.moves);
+            let targets: Vec<(usize, Rect)> =
+                moves.iter().filter_map(|(from, to)| local.fading.iter().position(|f| f.boxed.rect == *from && f.wanted).map(|i| (i, *to))).collect();
+            for (i, to) in targets {
+                local.fading[i].boxed.rect = to;
+            }
             local.painted_over = Some(client);
             for f in &mut local.fading {
                 f.wanted = boxes.contains(&f.boxed);

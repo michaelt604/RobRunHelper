@@ -136,6 +136,18 @@ impl OverlayController {
         true
     }
 
+    /// Boxes already checked against the screen as it is now (each tile still looks as it
+    /// did when it was named). They may show at once, without waiting for the grid to settle.
+    pub fn confirmed(&mut self, boxes: Vec<HighlightBox>) -> bool {
+        if !self.active() {
+            return false;
+        }
+        self.boxes = boxes;
+        self.boxes_generation = Some(self.generation);
+        self.requested = Some(self.generation);
+        true
+    }
+
     /// Deliver a detection result. Returns false (and draws nothing) if anything moved since the request.
     pub fn on_detection(&mut self, request: DetectRequest, boxes: Vec<HighlightBox>) -> bool {
         if !self.active() || request.generation != self.generation {
@@ -166,6 +178,18 @@ mod tests {
     fn open(c: &mut OverlayController, now: u64) {
         c.set_game_focused(true, now);
         c.set_inventory_open(true, now);
+    }
+
+    #[test]
+    fn confirmed_boxes_show_at_once() {
+        let mut c = OverlayController::default();
+        assert!(!c.confirmed(vec![bx(Rarity::Epic)]));
+        open(&mut c, 0);
+        assert!(c.confirmed(vec![bx(Rarity::Epic)]));
+        assert_eq!(c.visible().len(), 1);
+        assert_eq!(c.poll(1000), None);
+        c.on_wheel(10);
+        assert!(c.visible().is_empty());
     }
 
     #[test]
