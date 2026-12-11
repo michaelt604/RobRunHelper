@@ -124,11 +124,11 @@ impl Default for Settings {
             hotkeys: true,
             auto_update: true,
             timer_pills: true,
-            chem_lab_timers: true,
+            chem_lab_timers: false,
             pill_size: PillSize::Normal,
             tax_timer: true,
             raid_page: true,
-            hidden_tiers: Vec::new(),
+            hidden_tiers: vec![crate::collections::Tier::Basic, crate::collections::Tier::Additional],
             hidden_sets: Vec::new(),
         }
     }
@@ -624,6 +624,7 @@ mod tests {
         // A short freezer so a load finishes inside the test's timeline.
         let b = Balance { freezer_base_min: 6.0, ..Balance::default() };
         let mut s = AppState::default();
+        s.settings.chem_lab_timers = true; // a new install has no lab
         let wb = TimerId::Workbench;
 
         // A real case: cargo put on the workbench, weapon comes back out 40 ms later.
@@ -672,6 +673,7 @@ mod tests {
         use GameEvent::*;
         let b = Balance::default();
         let mut s = AppState::default();
+        s.settings.chem_lab_timers = true; // a new install has no lab
         let day = 24 * 60 * MIN;
         // Saw the log up to 16:00. Closed until 17:06. Cargo went on the bench at 16:58.
         s.log_seen_ms = day + 16 * 60 * MIN;
@@ -697,10 +699,12 @@ mod tests {
         assert_eq!(s, before);
         // A use right at the end of the log with no hands line is settled as a plain use.
         let mut s = AppState::default();
+        s.settings.chem_lab_timers = true;
         assert!(s.catch_up(&[(now - 10_000, ReactorUsed)], now, &b));
         assert_eq!(s.timers.get(&TimerId::Reactor).unwrap().started_ms, now - 10_000);
         // First run ever: only the last two hours count.
         let mut s = AppState::default();
+        s.settings.chem_lab_timers = true;
         assert!(s.catch_up(&events, now, &b));
         assert_eq!(s.timers.status(&TimerId::Freezer, now), TimerStatus::Idle);
         assert_eq!(s.timers.get(&TimerId::Reactor).unwrap().started_ms, at(15, 50), "inside the window, so it counts");
@@ -863,6 +867,7 @@ mod tests {
         use GameEvent::*;
         let b = Balance::default();
         let mut s = AppState::default();
+        s.settings.chem_lab_timers = true; // a new install has no lab
         s.on_game_event(ReactorUsed, 0, &b);
         s.on_game_event(HandsFreed, 100, &b);
         assert!(s.timers.get(&TimerId::Reactor).is_some());
@@ -876,5 +881,29 @@ mod tests {
         s.on_game_event(WorkbenchUsed, 2 * MIN, &b);
         s.on_game_event(HandsFreed, 2 * MIN + 100, &b);
         assert!(s.timers.get(&TimerId::Workbench).is_some());
+    }
+}
+
+#[cfg(test)]
+mod default_tier_tests {
+    use super::*;
+    use crate::collections::Tier;
+
+    #[test]
+    fn a_new_install_hides_basic_and_additional_sets_but_an_existing_choice_is_kept() {
+        let fresh = AppState::default();
+        assert_eq!(fresh.settings.hidden_tiers, vec![Tier::Basic, Tier::Additional]);
+        let saved = AppState::from_json(r#"{"settings":{"hidden_tiers":[]}}"#).unwrap();
+        assert!(saved.settings.hidden_tiers.is_empty(), "a player who showed every tier keeps that");
+        assert!(AppState::default().to_json().contains("hidden_tiers"));
+    }
+
+    #[test]
+    fn a_new_install_starts_with_no_grow_room_and_no_chem_lab() {
+        let fresh = AppState::default();
+        assert!(fresh.grow_rooms.is_empty());
+        assert!(!fresh.settings.chem_lab_timers);
+        let saved = AppState::from_json(r#"{"settings":{"chem_lab_timers":true},"lab":{"regular_reagents":6}}"#).unwrap();
+        assert!(saved.settings.chem_lab_timers && saved.lab.regular_reagents == 6, "a set-up lab is kept");
     }
 }

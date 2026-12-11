@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn hidden_tiers_and_sets_lose_their_boxes_unless_a_shown_set_needs_the_item() {
         let sets = collection_sets();
-        let mut s = crate::state::Settings::default();
+        let mut s = crate::state::Settings { hidden_tiers: Vec::new(), ..Default::default() };
         assert_eq!(boxed_item_ids(&s), collection_item_ids());
         s.hidden_tiers = vec![Tier::Basic, Tier::Additional];
         let boxed = boxed_item_ids(&s);
