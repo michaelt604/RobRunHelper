@@ -45,10 +45,11 @@ const TIMER_SETTLE: usize = 2;
 const TRACK_MS: u32 = 50;
 /// A full look for new items runs on every this many checks (about once a second).
 const LOOK_EVERY: u32 = 20;
-/// Longest a box stays up while its tile looks changed and no look has said it is still
-/// there. A hover highlight or the world behind the see-through panels does this; a look
-/// normally settles it within a tenth of a second.
-const SUSPECT_MAX_MS: u64 = 1500;
+/// Longest a box stays up while its tile looks changed and no look has said what is there
+/// now. A tooltip, a bar or the hover glow over the item does this; the box stays put.
+const SUSPECT_MAX_MS: u64 = 20_000;
+/// How long a box stays where looks find no slot at all.
+const SLOTLESS_MS: u64 = 1000;
 /// For this long after the mouse wheel turns, a changed tile loses its box at once.
 const WHEEL_WINDOW_MS: u64 = 400;
 const TIMER_NUDGE: usize = 4;
@@ -128,9 +129,13 @@ struct Fading {
 /// One box on screen.
 struct Kept {
     boxed: HighlightBox,
+    /// The item in the tile, so a look can tell it from a different one put there.
+    id: String,
     guard: Guard,
-    /// Checks in a row that found the tile slightly changed.
+    /// Since when the tile has looked changed, while no look has said what is there.
     suspect_since: Option<u64>,
+    /// Since when looks have found no slot at all where the box is (the menu changed page).
+    slotless_since: Option<u64>,
 }
 
 const TIMER_FADE: usize = 3;
@@ -434,7 +439,13 @@ struct Looked {
     complete: bool,
     panel: [u8; 3],
     /// Every collection item, with what its tile looked like in the copy that was read.
-    items: Vec<(HighlightBox, Guard)>,
+    items: Vec<(HighlightBox, String, Guard)>,
+    /// Every item the look named, collection or not.
+    named: Vec<(Rect, String)>,
+    /// Slots the look saw plainly empty.
+    empty: Vec<Rect>,
+    /// Every slot and tile the look found.
+    slots: Vec<Rect>,
     /// The sets that get boxes changed: the boxes up now may be wrong.
     reset: bool,
 }
@@ -496,7 +507,7 @@ impl Worker {
     /// Copies the game area and finds the collection items in it.
     unsafe fn look(&mut self, shared: &Mutex<Shared>, client: Rect, panel: Option<[u8; 3]>, gen: u64, session: u64) -> Looked {
         let mut out =
-            Looked { gen, inventory_open: false, complete: true, panel: panel.unwrap_or(rob_run_core::vision::PANEL_RGB), items: Vec::new(), reset: false };
+            Looked { gen, inventory_open: false, complete: true, panel: panel.unwrap_or(rob_run_core::vision::PANEL_RGB), items: Vec::new(), named: Vec::new(), empty: Vec::new(), slots: Vec::new(), reset: false };
         if session != self.session {
             self.session = session;
             self.seen.clear();
@@ -600,7 +611,10 @@ impl Worker {
         }
         crate::log::debug_frame(shot.w, shot.h, &shot.data);
 
-        out.items = collection.iter().filter_map(|i| Some((HighlightBox { rect: i.rect, rarity: i.rarity }, Guard::of(&frame, i.rect)?))).collect();
+        out.items = collection.iter().filter_map(|i| Some((HighlightBox { rect: i.rect, rarity: i.rarity }, i.id.clone(), Guard::of(&frame, i.rect)?))).collect();
+        out.named = found.items.iter().map(|i| (i.rect, i.id.clone())).collect();
+        out.empty = found.empty.clone();
+        out.slots = found.grid.clone();
         let seen: Vec<_> = found.items.iter().map(|i| (i.rect, i.id.clone(), i.count)).collect();
         if found.inventory_open && found.complete && seen == self.seen {
             // The lock is held only to copy the handle out, never while the look is filed.
@@ -636,6 +650,7 @@ unsafe fn looked(hwnd: HWND) {
         return;
     };
     stage(Stage::Look);
+    let now = now_ms();
     let mut local = ctx.local.lock().unwrap();
     local.busy = None;
     let Some(c) = local.client else {
@@ -656,43 +671,54 @@ unsafe fn looked(hwnd: HWND) {
         local.kept.clear();
         changed = true;
     }
-    // Boxes whose tiles looked changed: kept if this look still finds the item there (its
-    // new look becomes the reference), dropped if not.
-    if !done.inventory_open || done.complete {
+    // Boxes whose tiles looked changed. A tooltip, a bar or the hover glow over an item
+    // changes its tile without the item going anywhere, so a box only goes when this look
+    // sees something else there: another item, or an empty slot. The same item there again
+    // makes its new look the reference.
+    {
         let before = local.kept.len();
-        let items = &done.items;
         local.kept.retain_mut(|k| {
             if k.suspect_since.is_none() {
                 return true;
             }
-            match items.iter().find(|(b, _)| b.rect == k.boxed.rect) {
-                Some((_, guard)) => {
-                    k.guard = guard.clone();
-                    k.suspect_since = None;
-                    true
-                }
-                None => false,
+            if !done.inventory_open {
+                return false;
             }
+            if let Some((_, _, guard)) = done.items.iter().find(|(b, id, _)| b.rect == k.boxed.rect && *id == k.id) {
+                k.guard = guard.clone();
+                k.suspect_since = None;
+                return true;
+            }
+            // No slot there at all: the menu changed page, or a tooltip hides the lines. Give
+            // a tooltip a moment before deciding.
+            if done.slots.iter().any(|r| overlaps(*r, k.boxed.rect)) {
+                k.slotless_since = None;
+            } else if now.saturating_sub(*k.slotless_since.get_or_insert(now)) >= SLOTLESS_MS {
+                return false;
+            }
+            let other = done.named.iter().any(|(r, id)| overlaps(*r, k.boxed.rect) && (*id != k.id || *r != k.boxed.rect));
+            let emptied = done.empty.iter().any(|r| overlaps(*r, k.boxed.rect));
+            !other && !emptied
         });
         changed |= local.kept.len() != before;
     }
-    let fresh: Vec<_> = done.items.into_iter().filter(|(b, _)| !local.kept.iter().any(|k| overlaps(k.boxed.rect, b.rect))).collect();
+    let fresh: Vec<_> = done.items.into_iter().filter(|(b, _, _)| !local.kept.iter().any(|k| overlaps(k.boxed.rect, b.rect))).collect();
     if !fresh.is_empty() {
         // The look read a copy taken a moment ago. A tile that still looks the same now was
         // not sliding or scrolling, so its box is safe to show. One copy of the area that
         // holds them all, then every box that passes goes up in the same paint.
-        let rects: Vec<Rect> = fresh.iter().map(|(b, _)| b.rect).collect();
+        let rects: Vec<Rect> = fresh.iter().map(|(b, _, _)| b.rect).collect();
         let mut doubtful = 0;
         if let Some(area) = area_of(&rects, c) {
             stage(Stage::Grab);
             let part = grab(Rect { x: c.x + area.x, y: c.y + area.y, ..area }, area.w, area.h);
             let panel = local.panel;
             if let Some(frame) = part.as_ref().and_then(Shot::frame).map(|f| panel.map_or(f, |p| f.with_panel(p))) {
-                for (boxed, guard) in fresh {
+                for (boxed, id, guard) in fresh {
                     match guard.check_in(&frame, area.x, area.y) {
                         GuardState::Broken => doubtful += 1,
                         _ => {
-                            local.kept.push(Kept { boxed, guard, suspect_since: None });
+                            local.kept.push(Kept { boxed, id, guard, suspect_since: None, slotless_since: None });
                             changed = true;
                         }
                     }
@@ -879,10 +905,10 @@ unsafe fn track(hwnd: HWND) {
                         let states: Vec<GuardState> = local.kept.iter().map(|k| k.guard.check_in(&frame, area.x, area.y)).collect();
                         broken = states.iter().filter(|s| **s == GuardState::Broken).count();
                         // A grid that moves changes many tiles at once, or tiles right after
-                        // the wheel turned: those boxes go at once. One or two tiles changing
-                        // on their own is usually the mouse over an item, or the world behind
-                        // the see-through panels: the box stays and a quick look decides.
-                        let at_once = broken >= 3 || (wheel && broken >= 1);
+                        // the wheel turned: those boxes go at once. Some tiles changing while
+                        // others hold is a tooltip, the hover glow or the world behind the
+                        // see-through panels: the boxes stay and a quick look decides.
+                        let at_once = (wheel && broken >= 1) || (broken >= 3 && broken == before);
                         let mut states = states.into_iter();
                         let mut new_suspects = false;
                         local.kept.retain_mut(|k| match states.next().unwrap_or(GuardState::Broken) {

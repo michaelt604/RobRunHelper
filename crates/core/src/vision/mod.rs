@@ -453,6 +453,31 @@ pub fn tile_rarity(f: &Frame, t: &Tile) -> Option<Rarity> {
     })
 }
 
+/// True when the whole tile is one flat dark colour, as an empty slot is. A tile covered by a
+/// tooltip, a bar or a hover glow has text, edges or a gradient and does not pass.
+pub fn is_empty_slot(f: &Frame, r: Rect) -> bool {
+    let (x0, y0, x1, y1) = (r.x + r.w / 10, r.y + r.h / 10, r.x + r.w * 9 / 10, r.y + r.h * 9 / 10);
+    if x0 < 0 || y0 < 0 || x1 as u32 > f.width || y1 as u32 > f.height || x1 <= x0 || y1 <= y0 {
+        return false;
+    }
+    let (mut sum, mut sum2, mut n) = ([0f64; 3], [0f64; 3], 0f64);
+    for y in (y0..y1).step_by(3) {
+        for x in (x0..x1).step_by(3) {
+            let c = f.rgb(x as u32, y as u32);
+            for k in 0..3 {
+                sum[k] += c[k] as f64;
+                sum2[k] += (c[k] as f64).powi(2);
+            }
+            n += 1.0;
+        }
+    }
+    (0..3).all(|k| {
+        let mean = sum[k] / n;
+        let sd = (sum2[k] / n - mean * mean).max(0.0).sqrt();
+        sd < 6.0 && mean < 80.0
+    })
+}
+
 /// One recognised item on screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeenItem {
@@ -487,6 +512,8 @@ pub struct Detection {
     /// Tiles that hold an item the matcher could not name with confidence, with its best
     /// guess. For the log, so a missed item can be tracked down.
     pub unsure: Vec<Unsure>,
+    /// Slots that are plainly empty: one flat colour across the whole slot.
+    pub empty: Vec<Rect>,
 }
 
 /// An item tile that was not named: the closest icon and how close it and the next one were.
@@ -716,8 +743,12 @@ impl Detector {
         // First every tile with an item is shrunk and looked up; what is left is matched
         // on several threads at once, in rounds, so a time budget can still stop it.
         let mut tiles: Vec<(usize, Rarity, matcher::CanonicalTile, Option<Option<Match>>)> = Vec::new();
+        let mut empty = Vec::new();
         for (i, t) in grid.tiles.iter().enumerate() {
             let Some(rarity) = tile_rarity(f, t) else {
+                if is_empty_slot(f, t.rect) {
+                    empty.push(t.rect);
+                }
                 continue;
             };
             let canon = matcher::canonical_tile(f, t);
@@ -778,6 +809,6 @@ impl Detector {
             }
         }
         self.recent = recent;
-        Detection { grid: grid.tiles.iter().map(|t| t.rect).collect(), inventory_open: true, items, tiles: grid.tiles.len(), rated, slot: grid.slot as f32, complete, panel: grid.panel, unsure }
+        Detection { grid: grid.tiles.iter().map(|t| t.rect).collect(), inventory_open: true, items, tiles: grid.tiles.len(), rated, slot: grid.slot as f32, complete, panel: grid.panel, unsure, empty }
     }
 }
