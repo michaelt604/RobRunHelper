@@ -14,7 +14,6 @@ pub struct LabSetup {
     pub mixing_engine: bool,
     pub thermometer: bool,
     pub converter: bool,
-    /// Laboratory Scales. Effect unknown, so it changes nothing yet.
     /// Laboratory Scales (item lab_slot_1, slot type "weigher"): the Lab Table's "additional slot"
     /// upgrade, the same kind as the Cargo Workbench's Bench Vise (game files, 2026-12-12). It adds
     /// cargo slot(s) to the Lab Table; it does not speed anything up. How many slots is server-side.
