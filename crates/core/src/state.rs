@@ -50,7 +50,8 @@ pub struct Settings {
     /// Play a sound when a timer finishes. Windows can hold notifications back while a
     /// game is in front; the sound still plays.
     pub sound_on_finish: bool,
-    /// Alt+F hides or shows the highlight boxes, Alt+G the on-screen timers, while the game is in front.
+    /// `+F hides or shows the highlight boxes, `+G the on-screen timers, while the game is in front
+    /// (` being the key under Esc).
     pub hotkeys: bool,
     /// Check for a new version when the app starts.
     pub auto_update: bool,
@@ -137,7 +138,9 @@ impl Default for Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppState {
-    /// Bumped when the saved format changes in a way that needs migrating.
+    /// Bumped when the saved format changes in a way that needs migrating. A file
+    /// without one reads as 0, the oldest.
+    #[serde(default)]
     pub version: u32,
     pub settings: Settings,
     /// Grow tables from before they belonged to a grow room (state version 1). Read
@@ -213,7 +216,8 @@ pub const MAX_GROW_ROOMS: usize = 8;
 /// minutes ahead of it used to be taken for a second grow room.
 pub const GROW_NEARLY_DONE: f64 = 0.8;
 
-pub const STATE_VERSION: u32 = 2;
+/// 3: the peek key default moved from Left Alt to the key under Esc.
+pub const STATE_VERSION: u32 = 3;
 pub const MAX_TABLES_PER_ROOM: usize = 6;
 
 impl Default for AppState {
@@ -263,6 +267,12 @@ impl AppState {
     /// Clamps values that a hand-edited or damaged file could have pushed out of range.
     pub fn sanitize(&mut self) {
         let b = Balance::default();
+        // Left Alt was the peek key everyone got before version 3, and it was saved as if
+        // chosen, so it moves to the new default. Right Alt or any other key was picked on
+        // purpose and stays.
+        if self.version < 3 && self.settings.peek_key == PeekKey::LeftAlt {
+            self.settings.peek_key = PeekKey::Grave;
+        }
         self.version = STATE_VERSION;
         self.move_legacy_tables(&b);
         self.lab.reactor_tier = self.lab.reactor_tier.clamp(1, 3);
@@ -810,6 +820,18 @@ mod tests {
     fn default_state_round_trips() {
         let s = AppState::default();
         assert_eq!(AppState::from_json(&s.to_json()).unwrap(), s);
+    }
+
+    #[test]
+    fn old_left_alt_peek_key_moves_off_alt_once() {
+        let old = AppState::from_json(r#"{"version":2,"settings":{"peek_key":"left_alt"}}"#).unwrap();
+        assert_eq!(old.settings.peek_key, PeekKey::Grave, "the old default moves");
+        let kept = AppState::from_json(r#"{"version":2,"settings":{"peek_key":"right_alt"}}"#).unwrap();
+        assert_eq!(kept.settings.peek_key, PeekKey::RightAlt, "a key picked on purpose stays");
+        let chosen = AppState::from_json(r#"{"version":3,"settings":{"peek_key":"left_alt"}}"#).unwrap();
+        assert_eq!(chosen.settings.peek_key, PeekKey::LeftAlt, "Left Alt picked after the move stays");
+        assert_eq!(AppState::from_json("{}").unwrap().settings.peek_key, PeekKey::Grave);
+        assert_eq!(AppState::default().settings.peek_key, PeekKey::Grave);
     }
 
     #[test]

@@ -108,7 +108,7 @@ const STEPS: Step[] = [
       ${p.sw("Run log", st.run_log, "set", "run_log")}
       ${p.sw("Session recap when the game closes", st.session_recap, "set", "session_recap")}
       ${p.sw("Raid page (decoder calculator)", st.raid_page, "set", "raid_page")}
-      ${p.sw(`${p.key("Alt")}+${p.key("F")} hides boxes, ${p.key("Alt")}+${p.key("G")} hides timers`, st.hotkeys, "set", "hotkeys")}`;
+      ${p.sw(`${p.key("`")}+${p.key("F")} hides boxes, ${p.key("`")}+${p.key("G")} hides timers`, st.hotkeys, "set", "hotkeys")}`;
     },
   },
 ];

@@ -2,7 +2,7 @@ use crate::gamewin::GameWindow;
 use crate::runlog::RunLog;
 use crate::{wall_ms, AppCtx};
 use rob_run_core::grid::Rect;
-use rob_run_core::peek::{self, Align, Chord, Chords, Face, Hold, Op, Panel};
+use rob_run_core::peek::{self, Align, Chord, Chords, Face, Hold, Op, Panel, PeekKey};
 use tauri::Emitter;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
     DEFAULT_CHARSET, DIB_RGB_COLORS, HBITMAP, HDC, OUT_DEFAULT_PRECIS, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MapVirtualKeyW, MAPVK_VSC_TO_VK_EX};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const TIMER_POLL: usize = 1;
@@ -116,15 +116,16 @@ unsafe fn tick(hwnd: HWND) {
     let now = wall_ms();
     let is_down = |vk: u16| (GetAsyncKeyState(i32::from(vk)) as u16 & 0x8000) != 0;
     if fast && hotkeys {
-        let chord = local.chords.update(is_down(peek::VK_ALT), is_down(peek::VK_F), is_down(peek::VK_G));
-        // Only while the game is in front: Alt+F in another program is that program's.
+        let chord = local.chords.update(is_down(under_esc()), is_down(peek::VK_F), is_down(peek::VK_G));
+        // Only while the game is in front: `+F in another program is that program's.
         if let Some(chord) = chord.filter(|_| local.game.view(now).is_some_and(|v| v.focused)) {
             drop(local);
             on_chord(&app, chord);
             return;
         }
     }
-    let down = fast && enabled && !local.chords.used_alt && is_down(key.vk());
+    let vk = if key == PeekKey::Grave { under_esc() } else { key.vk() };
+    let down = fast && enabled && !local.chords.used_mod && is_down(vk);
     // The game window is only looked at while the key is down.
     let view = if down { local.game.view(now) } else { None };
     let visible = local.hold.update(down, view.is_some_and(|v| v.focused), now);
@@ -151,17 +152,25 @@ unsafe fn tick(hwnd: HWND) {
     }
 }
 
+/// The virtual key of the key under Esc on the player's keyboard layout (` on US,
+/// other characters elsewhere), so the peek and the chords use that key on any layout.
+fn under_esc() -> u16 {
+    // SAFETY: a plain lookup with no pointers.
+    let vk = unsafe { MapVirtualKeyW(peek::SCAN_UNDER_ESC, MAPVK_VSC_TO_VK_EX) };
+    if vk == 0 { peek::VK_UNDER_ESC } else { vk as u16 }
+}
+
 fn on_chord(app: &AppHandle, chord: Chord) {
     let ctx = app.state::<AppCtx>();
     match chord {
         Chord::Boxes => {
             let hidden = ctx.overlay.toggle_hidden();
-            crate::log::line(if hidden { "Alt+F: boxes hidden" } else { "Alt+F: boxes shown" });
+            crate::log::line(if hidden { "`+F: boxes hidden" } else { "`+F: boxes shown" });
         }
         Chord::Timers => {
             let hidden = !ctx.pills_hidden.fetch_xor(true, Ordering::Relaxed);
             ctx.refresh_hud();
-            crate::log::line(if hidden { "Alt+G: on-screen timers hidden" } else { "Alt+G: on-screen timers shown" });
+            crate::log::line(if hidden { "`+G: on-screen timers hidden" } else { "`+G: on-screen timers shown" });
         }
     }
     let _ = app.emit("changed", ());

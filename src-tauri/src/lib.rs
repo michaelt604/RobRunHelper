@@ -54,7 +54,7 @@ pub struct AppCtx {
     pub game_log_found: AtomicBool,
     /// Set while the game holds the screen in exclusive fullscreen, where nothing can be drawn over it.
     pub exclusive_fullscreen: AtomicBool,
-    /// On-screen timers hidden with Alt+G until it is pressed again. Not saved.
+    /// On-screen timers hidden with `+G until it is pressed again. Not saved.
     pub pills_hidden: AtomicBool,
     /// The newer version the last check found, if any.
     pub update_available: Mutex<Option<String>>,
@@ -75,7 +75,7 @@ pub struct Snapshot {
     pub game_log_found: bool,
     pub exclusive_fullscreen: bool,
     pub collections: Collections,
-    /// Boxes and on-screen timers hidden with Alt+F and Alt+G.
+    /// Boxes and on-screen timers hidden with `+F and `+G.
     pub boxes_hidden: bool,
     pub pills_hidden: bool,
     /// What keeps the app from working fully, warnings first.
