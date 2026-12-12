@@ -631,6 +631,11 @@ impl Guard {
         self.rect
     }
 
+    /// The same guard for the tile moved by `dy` pixels, as when its row scrolled.
+    pub fn shifted(&self, dy: i32) -> Guard {
+        Guard { rect: Rect { y: self.rect.y + dy, ..self.rect }, print: self.print }
+    }
+
     /// How much of the weakest of the four lines around the tile is still there.
     fn outline(&self, f: &Frame) -> f64 {
         let r = self.rect;

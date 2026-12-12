@@ -86,6 +86,82 @@ pub fn debug_frame(w: i32, h: i32, bgrx: &[u8]) {
     let _ = fs::write(dir.join("last-look.bmp"), out);
 }
 
+/// Most pictures one recording keeps.
+const RECORD_MAX: usize = 300;
+/// At most one picture this often, so a recording spans a while of play.
+const RECORD_EVERY_MS: u64 = 500;
+
+/// A picture to save: width, height, B G R X pixels, and what was found in it.
+type Recording = (i32, i32, Vec<u8>, String);
+static RECORDER: Mutex<Option<std::sync::mpsc::SyncSender<Recording>>> = Mutex::new(None);
+static RECORDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static RECORDED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Record mode, for collecting real test pictures on a PC where something goes wrong: while
+/// a file named `record-frames` exists next to the log, the pictures the app looks at are
+/// saved as PNG files in a `recorded` folder there, with what was found in `index.tsv`. At
+/// most two a second and 300 in all; delete `recorded` to start over. They are pictures of
+/// the game, so they stay on that PC unless its owner sends them.
+pub fn record_frame(w: i32, h: i32, bgrx: &[u8], note: &str) {
+    use std::sync::atomic::Ordering;
+    let Some(dir) = PATH.get().and_then(|p| p.parent()) else { return };
+    if w <= 0 || h <= 0 || bgrx.len() != (w as usize) * (h as usize) * 4 || !dir.join("record-frames").exists() {
+        return;
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    if now.saturating_sub(RECORDED_AT.load(Ordering::Relaxed)) < RECORD_EVERY_MS {
+        return;
+    }
+    let out = dir.join("recorded");
+    if RECORDED.load(Ordering::Relaxed) == 0 {
+        let _ = fs::create_dir_all(&out);
+        let have = fs::read_dir(&out).map(|d| d.filter(|e| e.as_ref().is_ok_and(|e| e.path().extension().is_some_and(|x| x == "png"))).count()).unwrap_or(0);
+        RECORDED.store(have.max(1), Ordering::Relaxed);
+    }
+    if RECORDED.load(Ordering::Relaxed) > RECORD_MAX {
+        return;
+    }
+    RECORDED_AT.store(now, Ordering::Relaxed);
+    let mut slot = RECORDER.lock().unwrap();
+    if slot.is_none() {
+        // Pictures are written on their own thread so looks are not slowed down; when it
+        // falls behind, pictures are skipped.
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Recording>(2);
+        let folder = out.clone();
+        let started = std::thread::Builder::new().name("recorder".into()).spawn(move || {
+            while let Ok((w, h, bgrx, note)) = rx.recv() {
+                let n = RECORDED.fetch_add(1, Ordering::Relaxed);
+                let name = format!("{n:04}-{}.png", file_stamp());
+                if write_png(&folder.join(&name), w, h, &bgrx).is_ok() {
+                    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(folder.join("index.tsv")) {
+                        let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                        let _ = writeln!(f, "{name}\t{}\t{note}", stamp(secs));
+                    }
+                }
+            }
+        });
+        if started.is_err() {
+            return;
+        }
+        *slot = Some(tx);
+    }
+    if let Some(tx) = slot.as_ref() {
+        let _ = tx.try_send((w, h, bgrx.to_vec(), note.to_string()));
+    }
+}
+
+fn write_png(path: &std::path::Path, w: i32, h: i32, bgrx: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::io::BufWriter::new(fs::File::create(path)?);
+    let mut enc = png::Encoder::new(file, w as u32, h as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    let mut writer = enc.write_header()?;
+    let rgb: Vec<u8> = bgrx.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
+    writer.write_image_data(&rgb)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
