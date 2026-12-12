@@ -16,10 +16,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PeekKey {
-    #[default]
     LeftAlt,
     RightAlt,
     CapsLock,
+    /// The key under Esc (` and ~ on a US keyboard). The default: Alt is taken by too
+    /// much in games and Windows.
+    #[default]
     Grave,
     F2,
     F3,
@@ -83,32 +85,36 @@ impl Hold {
     }
 }
 
-/// The Alt+F and Alt+G switches.
+/// The `+F and `+G switches (` being the key under Esc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chord {
-    /// Alt+F: hide or show the highlight boxes.
+    /// `+F: hide or show the highlight boxes.
     Boxes,
-    /// Alt+G: hide or show the on-screen timers.
+    /// `+G: hide or show the on-screen timers.
     Timers,
 }
 
-pub const VK_ALT: u16 = 0x12;
+/// The key held for the chords: the key under Esc. `VK_OEM_3` on a US layout; the app
+/// asks Windows which key sits under Esc on the player's own layout.
+pub const VK_UNDER_ESC: u16 = 0xC0;
+/// Scan code of the key under Esc, the same on every layout.
+pub const SCAN_UNDER_ESC: u32 = 0x29;
 pub const VK_F: u16 = 0x46;
 pub const VK_G: u16 = 0x47;
 
-/// Notices Alt+F and Alt+G from polled key states. A chord counts once per press of the
-/// letter. While Alt is held for a chord the peek must not open on that same Alt, so
-/// `used_alt` stays true until Alt is let go.
+/// Notices `+F and `+G from polled key states. A chord counts once per press of the
+/// letter. While the chord key is held for a chord the peek must not open on that same
+/// key, so `used_mod` stays true until it is let go.
 #[derive(Debug, Default)]
 pub struct Chords {
     f_down: bool,
     g_down: bool,
-    pub used_alt: bool,
+    pub used_mod: bool,
 }
 
 impl Chords {
-    pub fn update(&mut self, alt: bool, f: bool, g: bool) -> Option<Chord> {
-        let fired = match (alt, f && !self.f_down, g && !self.g_down) {
+    pub fn update(&mut self, held: bool, f: bool, g: bool) -> Option<Chord> {
+        let fired = match (held, f && !self.f_down, g && !self.g_down) {
             (true, true, _) => Some(Chord::Boxes),
             (true, _, true) => Some(Chord::Timers),
             _ => None,
@@ -116,9 +122,9 @@ impl Chords {
         self.f_down = f;
         self.g_down = g;
         if fired.is_some() {
-            self.used_alt = true;
-        } else if !alt {
-            self.used_alt = false;
+            self.used_mod = true;
+        } else if !held {
+            self.used_mod = false;
         }
         fired
     }
@@ -373,19 +379,19 @@ mod tests {
     }
 
     #[test]
-    fn alt_f_and_alt_g_fire_once_per_press_and_keep_the_peek_shut() {
+    fn chords_fire_once_per_press_and_keep_the_peek_shut() {
         let mut c = Chords::default();
         assert_eq!(c.update(false, true, false), None, "F alone is just F");
         assert_eq!(c.update(false, false, false), None);
         assert_eq!(c.update(true, false, false), None);
-        assert!(!c.used_alt);
+        assert!(!c.used_mod);
         assert_eq!(c.update(true, true, false), Some(Chord::Boxes));
         assert_eq!(c.update(true, true, false), None, "held F does not repeat");
-        assert!(c.used_alt, "this Alt hold belongs to the chord");
+        assert!(c.used_mod, "this hold of the chord key belongs to the chord");
         assert_eq!(c.update(true, false, true), Some(Chord::Timers));
         assert_eq!(c.update(false, false, false), None);
-        assert!(!c.used_alt);
-        // F pressed first and Alt after it is not a chord.
+        assert!(!c.used_mod);
+        // F pressed first and the chord key after it is not a chord.
         assert_eq!(c.update(false, true, false), None);
         assert_eq!(c.update(true, true, false), None);
     }

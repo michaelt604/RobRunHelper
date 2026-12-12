@@ -392,7 +392,7 @@ function pageCollections(): string {
           ${[1, 2, 3].map((n) => tog(n + " px", st.box_thickness === n, "box-thick", `data-n="${n}"`)).join("")}</span></div>
         <div class="muted">Sets to box</div>
         ${TIERS.map(([k, label]) => sw(label, !st.hidden_tiers.includes(k), "tier-toggle", k)).join("")}
-        ${st.hotkeys ? `<div>${snap.boxes_hidden ? "Boxes are hidden. " : ""}Show or hide all boxes ${key("Alt")}+${key("F")}</div>` : ""}
+        ${st.hotkeys ? `<div>${snap.boxes_hidden ? "Boxes are hidden. " : ""}Show or hide all boxes ${key("`")}+${key("F")}</div>` : ""}
       </section>
       ${c.containers.length ? `<section class="card"><h2>Containers</h2>${containers}
         ${empty ? `<button class="btn" data-a="containers-empty">${showEmptyContainers ? "Hide" : "Show"} ${empty} with no collection items</button>` : ""}</section>` : ""}
@@ -534,8 +534,8 @@ const START_NOTES: Record<AppState["settings"]["start_mode"], string> = {
 
 function pageSettings(): string {
   const st = snap.state.settings;
-  const hidden = [snap.boxes_hidden ? `Boxes are hidden. Press ${key("Alt")}+${key("F")} in game to bring them back.` : "",
-    snap.pills_hidden ? `On-screen timers are hidden. Press ${key("Alt")}+${key("G")} in game to bring them back.` : ""].filter(Boolean);
+  const hidden = [snap.boxes_hidden ? `Boxes are hidden. Press ${key("`")}+${key("F")} in game to bring them back.` : "",
+    snap.pills_hidden ? `On-screen timers are hidden. Press ${key("`")}+${key("G")} in game to bring them back.` : ""].filter(Boolean);
   return `<div class="grid">
     <section class="card">
       <h2>Features</h2>
@@ -548,7 +548,7 @@ function pageSettings(): string {
       ${sw("Chem Lab timers", st.chem_lab_timers, "set", "chem_lab_timers")}
       ${sw("Settlement tax timer", st.tax_timer, "set", "tax_timer")}
       ${sw("Raid page (decoder calculator)", st.raid_page, "set", "raid_page")}
-      ${sw(`${key("Alt")}+${key("F")} hides boxes, ${key("Alt")}+${key("G")} hides timers`, st.hotkeys, "set", "hotkeys")}
+      ${sw(`${key("`")}+${key("F")} hides boxes, ${key("`")}+${key("G")} hides timers`, st.hotkeys, "set", "hotkeys")}
       ${hidden.map((h) => `<div class="muted">${h}</div>`).join("")}
     </section>
     <section class="card">
@@ -584,7 +584,7 @@ const startModes = () => START_MODES.map(([k, label]) => tog(label, snap.state.s
 const peekKeys = () => PEEK_KEYS.map(([k, label]) => tog(label, snap.state.settings.peek_key === k, "peek-key", `data-k="${k}"`)).join("");
 
 const PEEK_KEYS: [PeekKey, string][] = [
-  ["left_alt", "Left Alt"], ["right_alt", "Right Alt"], ["caps_lock", "Caps Lock"], ["grave", "` (under Esc)"],
+  ["grave", "` (under Esc)"], ["left_alt", "Left Alt"], ["right_alt", "Right Alt"], ["caps_lock", "Caps Lock"],
   ["f2", "F2"], ["f3", "F3"], ["f4", "F4"], ["mouse4", "Mouse 4"], ["mouse5", "Mouse 5"],
 ];
 
