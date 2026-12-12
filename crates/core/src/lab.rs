@@ -14,7 +14,9 @@ pub struct LabSetup {
     pub mixing_engine: bool,
     pub thermometer: bool,
     pub converter: bool,
-    /// Laboratory Scales. Effect unknown, so it changes nothing yet.
+    /// Laboratory Scales (item lab_slot_1, slot type "weigher"): the Lab Table's "additional slot"
+    /// upgrade, the same kind as the Cargo Workbench's Bench Vise (game files, 2026-12-12). It adds
+    /// cargo slot(s) to the Lab Table; it does not speed anything up. How many slots is server-side.
     pub scales: bool,
     // Freezer upgrades.
     pub evaporator: bool,
@@ -205,7 +207,7 @@ mod tests {
         // 16 * (0.7*30k + 0.25*45k + 0.05*75k)
         assert!((s.crystal_value - 16.0 * 36_000.0).abs() < 1e-6);
         assert_eq!(s.freezer_loads, 4);
-        assert!((s.batch_secs - (4.0 * 3600.0 + 4.0 * 1800.0)).abs() < 1e-6);
+        assert!((s.batch_secs - (4.0 * 3600.0 + 4.0 * 3600.0)).abs() < 1e-6);
     }
 
     #[test]
@@ -221,7 +223,7 @@ mod tests {
     fn freezer_upgrades_shorten_a_load() {
         let b = Balance::default();
         let s = LabSetup { freezer_tier: 3, evaporator: true, refrigerant: true, ..Default::default() };
-        assert!((s.freezer_secs_per_load(&b) - 1800.0 / 1.247).abs() < 1e-6);
+        assert!((s.freezer_secs_per_load(&b) - 3600.0 / 1.247).abs() < 1e-6);
     }
 
     #[test]
@@ -235,14 +237,14 @@ mod tests {
         // Tier I: only the engine counts, and the freezer takes nothing.
         let low = all(1, 1);
         assert_eq!(low.odds(&b), LabSetup { mixing_engine: true, ..Default::default() }.odds(&b));
-        assert_eq!(low.freezer_secs_per_load(&b), 1800.0);
+        assert_eq!(low.freezer_secs_per_load(&b), 3600.0);
         assert_eq!(low.fits(&b), LabFits { mixing_engine: true, thermometer: false, converter: false, evaporator: false, refrigerant: false });
         // Tier II adds the thermometer and the evaporator.
         let mid = all(2, 2);
         assert!(mid.odds(&b)[2] > low.odds(&b)[2] && mid.odds(&b)[2] < all(3, 3).odds(&b)[2]);
-        assert!((mid.freezer_secs_per_load(&b) - 1800.0 / 1.117).abs() < 1e-6);
+        assert!((mid.freezer_secs_per_load(&b) - 3600.0 / 1.117).abs() < 1e-6);
         // Tier III takes everything.
-        assert!((all(3, 3).freezer_secs_per_load(&b) - 1800.0 / 1.247).abs() < 1e-6);
+        assert!((all(3, 3).freezer_secs_per_load(&b) - 3600.0 / 1.247).abs() < 1e-6);
     }
 
     #[test]

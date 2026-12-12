@@ -36,9 +36,12 @@ pub struct Balance {
     pub reactor_secs_per_reagent: [f64; 3],
     /// Freezer slots by freezer tier.
     pub freezer_slots: [u32; 3],
-    /// Minutes to freeze one load with no upgrades, same at every tier. The game shows no
-    /// freezer timer; players measure about 30 minutes (robruncompanion.com, wipeplanner.online).
-    /// The game data's 360 s is one freezer step, not a whole load. Not measured by us yet.
+    /// Minutes to freeze one crystal with no upgrades, same at every tier. The game counts
+    /// 10 steps per crystal (it shows "7/10" while freezing) and the mined game data gives
+    /// 360 s per step, so 60 minutes. Each crystal has its own count from when it went in.
+    /// Checked against Michael's log on 2026-12-12: tier III freezer, loaded 11:07, showed
+    /// 7/10 at 11:41, which fits 10 steps of about 288 s (360 s with about 25% speed bonus).
+    /// The community figure of 30 minutes we used before finished far too early.
     pub freezer_base_min: f64,
     /// Freezer speed bonuses from the in-game upgrade text.
     pub evaporator_bonus: f64,
@@ -105,7 +108,7 @@ impl Default for Balance {
             concentrate_per_reagent: [4, 6, 8],
             reactor_secs_per_reagent: [3600.0, 3180.0, 2696.0],
             freezer_slots: [4, 6, 8],
-            freezer_base_min: 30.0,
+            freezer_base_min: 60.0,
             evaporator_bonus: 0.117,
             refrigerant_bonus: 0.13,
             reactor_addon_min_tier: [1, 2, 3],

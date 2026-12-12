@@ -175,6 +175,10 @@ pub struct AppState {
     /// A station use whose meaning (loaded or collected) is not known yet. Not saved.
     #[serde(skip)]
     pub pending_use: Option<PendingUse>,
+    /// True while the log says the player holds a weapon or tool (the last hands line was
+    /// "Item taken in hands"). Not saved.
+    #[serde(skip)]
+    pub holding: bool,
 }
 
 /// A reactor, freezer or workbench use waiting for the hands line that says what it was.
@@ -182,6 +186,9 @@ pub struct AppState {
 pub struct PendingUse {
     pub id: TimerId,
     pub at_ms: u64,
+    /// Whether the player held a weapon or tool at the time. Loading or collecting
+    /// cargo then always writes a hands line, so a use without one was only a look.
+    pub held: bool,
 }
 
 /// What a station use turned out to be.
@@ -193,6 +200,8 @@ enum UseKind {
     Collected,
     /// Nothing was held, so the log does not say.
     Unknown,
+    /// The station was opened with a weapon in hand and nothing was put in or taken out.
+    Looked,
 }
 
 /// A grow room the player harvests, in their own or a party member's settlement.
@@ -234,6 +243,7 @@ impl Default for AppState {
             setup_seen: 0,
             visit_room: None,
             pending_use: None,
+            holding: false,
         }
     }
 }
@@ -419,8 +429,10 @@ impl AppState {
     ///
     /// Reactor, freezer and workbench: a use is held back for a moment (`pending_use`)
     /// because the next hands line says what it was. Cargo put down starts the timer;
-    /// cargo picked up does not, and clears a finished timer. With no hands line the
-    /// grow table rule applies. Call `tick` regularly so a held use is not left waiting.
+    /// cargo picked up does not, and clears a finished timer. With a weapon in hand,
+    /// moving cargo always writes a hands line, so a use without one was only a look
+    /// and changes nothing. Empty-handed there is no hands line at all and the grow
+    /// table rule applies. Call `tick` regularly so a held use is not left waiting.
     ///
     /// Settlement tax: the log has one line per visit to the collectors' van and does
     /// not say whether there was anything to take. So it follows the grow table rule:
@@ -436,9 +448,15 @@ impl AppState {
             let kind = match event {
                 GameEvent::HandsFreed if fresh => UseKind::Loaded,
                 GameEvent::HandsTaken if fresh => UseKind::Collected,
+                _ if p.held => UseKind::Looked,
                 _ => UseKind::Unknown,
             };
             changed |= self.settle_use(&p.id, p.at_ms, kind, b);
+        }
+        match event {
+            GameEvent::HandsFreed => self.holding = true,
+            GameEvent::HandsTaken => self.holding = false,
+            _ => {}
         }
         if event == GameEvent::MapLoaded {
             self.visit_room = None;
@@ -463,9 +481,9 @@ impl AppState {
                 };
                 changed |= self.settle_use(&TimerId::Grow(id), now_ms, UseKind::Unknown, b);
             }
-            GameEvent::ReactorUsed => self.pending_use = Some(PendingUse { id: TimerId::Reactor, at_ms: now_ms }),
-            GameEvent::FreezerUsed => self.pending_use = Some(PendingUse { id: TimerId::Freezer, at_ms: now_ms }),
-            GameEvent::WorkbenchUsed => self.pending_use = Some(PendingUse { id: TimerId::Workbench, at_ms: now_ms }),
+            GameEvent::ReactorUsed => self.pending_use = Some(PendingUse { id: TimerId::Reactor, at_ms: now_ms, held: self.holding }),
+            GameEvent::FreezerUsed => self.pending_use = Some(PendingUse { id: TimerId::Freezer, at_ms: now_ms, held: self.holding }),
+            GameEvent::WorkbenchUsed => self.pending_use = Some(PendingUse { id: TimerId::Workbench, at_ms: now_ms, held: self.holding }),
             // Touching what a finished station made means it is being emptied.
             GameEvent::ReactorSlotUsed => changed |= self.clear_if_done(&TimerId::Reactor, now_ms),
             GameEvent::WorkbenchSlotUsed => changed |= self.clear_if_done(&TimerId::Workbench, now_ms),
@@ -482,7 +500,8 @@ impl AppState {
         match &self.pending_use {
             Some(p) if now_ms.saturating_sub(p.at_ms) > HANDS_WINDOW_MS => {
                 let p = self.pending_use.take().expect("checked above");
-                self.settle_use(&p.id, p.at_ms, UseKind::Unknown, b)
+                let kind = if p.held { UseKind::Looked } else { UseKind::Unknown };
+                self.settle_use(&p.id, p.at_ms, kind, b)
             }
             _ => false,
         }
@@ -514,6 +533,7 @@ impl AppState {
         let status = self.timers.status(id, at_ms);
         let recent = self.timers.get(id).is_some_and(|t| at_ms.saturating_sub(t.started_ms) <= AUTO_RESTART_WINDOW_MS);
         let start = match (kind, status) {
+            (UseKind::Looked, _) => false,
             (UseKind::Collected, TimerStatus::Done) => {
                 self.timers.reset(id);
                 return true;
@@ -666,6 +686,48 @@ mod tests {
         // Collecting concentrate from a finished reactor clears it.
         assert!(s.on_game_event(ReactorSlotUsed, 400 * MIN, &b));
         assert_eq!(s.timers.status(&TimerId::Reactor, 400 * MIN), TimerStatus::Idle);
+    }
+
+    /// Michael's Player.log, 2026-12-12 (local time): he refilled a tier III freezer at
+    /// 11:06 to 11:07, then opened it at 11:41 only to look (it showed 7/10). The look
+    /// must not restart the timer, and the timer must not be done by then.
+    #[test]
+    fn a_look_into_the_freezer_is_not_a_load() {
+        use GameEvent::*;
+        let b = Balance::default();
+        let mut s = AppState::default();
+        s.settings.chem_lab_timers = true;
+        s.lab.freezer_tier = 3;
+        let at = |m: u64, sec: u64| (11 * 60 + m) * MIN + sec * 1000;
+        let log = [
+            (at(5, 54), HandsFreed), // rifle out after the map load
+            (at(7, 21), ReactorSlotUsed),
+            (at(7, 22), HandsTaken), // carrying concentrate
+            (at(7, 24), FreezerUsed),
+            (at(7, 24) + 300, HandsFreed), // put in: rifle back out
+            (at(7, 25), ReactorSlotUsed),
+            (at(7, 25) + 500, HandsTaken),
+            (at(7, 27), FreezerUsed),
+            (at(7, 27) + 300, HandsFreed),
+            (at(40, 52), MapLoaded),
+            (at(40, 52) + 3000, HandsFreed),
+            (at(41, 16), FreezerUsed), // only a look: no hands line follows
+        ];
+        for (t, e) in log {
+            s.on_game_event(e, t, &b);
+            s.tick(t, &b);
+        }
+        assert!(!s.tick(at(41, 30), &b), "the look changes nothing");
+        let t = *s.timers.get(&TimerId::Freezer).unwrap();
+        assert_eq!(t.started_ms, at(7, 27), "still counting from the last load");
+        assert!(matches!(s.timers.status(&TimerId::Freezer, at(41, 16)), TimerStatus::Running { .. }), "7/10 is not done");
+
+        // Empty-handed there are no hands lines at all, so a use still starts an idle timer.
+        let mut s = AppState::default();
+        s.settings.chem_lab_timers = true;
+        s.on_game_event(HandsTaken, 0, &b);
+        s.on_game_event(FreezerUsed, MIN, &b);
+        assert!(s.tick(MIN + 3_000, &b));
     }
 
     #[test]

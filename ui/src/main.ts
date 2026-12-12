@@ -304,7 +304,7 @@ function labGear(): string {
     </section>
     <section class="card">
       <h2>Lab Table</h2>
-      ${upgrade("scales", "Laboratory Scales", "Effect not known yet", l.scales, "scales")}
+      ${upgrade("scales", "Laboratory Scales", "Extra Lab Table slot", l.scales, "scales")}
     </section>
   </div>`;
 }
