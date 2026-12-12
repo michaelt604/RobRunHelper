@@ -26,6 +26,7 @@ png = "0.18.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-version = "0.1"
+windows-future = "0.2"
 windows = { version = "0.61", features = [
   "Foundation",
   "Foundation_Collections",
@@ -33,6 +34,7 @@ windows = { version = "0.61", features = [
   "Graphics_Imaging",
   "Graphics",
   "Graphics_Capture",
+  "Security_Authorization_AppCapabilityAccess",
   "Graphics_DirectX",
   "Graphics_DirectX_Direct3D11",
   "Win32_Graphics_Direct3D",

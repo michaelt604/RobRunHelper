@@ -3084,6 +3084,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "windows 0.61.3",
+ "windows-future 0.2.1",
  "windows-version",
 ]
 

@@ -113,6 +113,8 @@ struct Local {
     remembered: Vec<Kept>,
     /// Distance from one row of slots to the next, from the last look.
     pitch: f32,
+    /// Menu colours already written to the log.
+    panels_logged: Vec<[u8; 3]>,
     /// Boxes that slid with their rows since the last paint: old place, new place.
     moves: Vec<(Rect, Rect)>,
     /// When the mouse wheel last turned.
@@ -163,6 +165,8 @@ struct Shot {
     w: i32,
     h: i32,
     data: Vec<u8>,
+    /// True when the copy came from Windows.Graphics.Capture, false for GDI.
+    wgc: bool,
 }
 
 impl Shot {
@@ -231,7 +235,7 @@ unsafe fn grab(src: Rect, dw: i32, dh: i32) -> Option<Shot> {
         let origin = *CLIENT_ORIGIN.lock().unwrap();
         if let Some((ox, oy)) = origin {
             if let Some(data) = super::capture::copy(Rect { x: src.x - ox, y: src.y - oy, ..src }) {
-                return Some(Shot { w: dw, h: dh, data });
+                return Some(Shot { w: dw, h: dh, data, wgc: true });
             }
         }
     }
@@ -246,7 +250,7 @@ unsafe fn grab(src: Rect, dw: i32, dh: i32) -> Option<Shot> {
             StretchBlt(s.dc, 0, 0, dw, dh, Some(screen), src.x, src.y, src.w, src.h, SRCCOPY).as_bool()
         };
         let _ = GdiFlush();
-        ok.then(|| Shot { w: dw, h: dh, data: std::slice::from_raw_parts(s.bits, dw as usize * dh as usize * 4).to_vec() })
+        ok.then(|| Shot { w: dw, h: dh, data: std::slice::from_raw_parts(s.bits, dw as usize * dh as usize * 4).to_vec(), wgc: false })
     });
     ReleaseDC(None, screen);
     shot
@@ -612,7 +616,7 @@ impl Worker {
         if self.logged != Some(summary) {
             self.logged = Some(summary);
             crate::log::line(&format!(
-                "looked at {}x{}: inventory {}, {} tiles ({} with a rarity, slot {:.1}), {} items recognised, {} collection, copy {} ms, look {} ms{}",
+                "looked at {}x{}: inventory {}, {} tiles ({} with a rarity, slot {:.1}), {} items recognised, {} collection, copy {} ms ({}), look {} ms{}",
                 shot.w,
                 shot.h,
                 if found.inventory_open { "open" } else { "not found" },
@@ -622,6 +626,7 @@ impl Worker {
                 found.items.len(),
                 collection.len(),
                 grab_ms,
+                if shot.wgc { "capture" } else { "gdi" },
                 look_ms,
                 if found.complete { "" } else { ", too many tiles, some skipped" }
             ));
@@ -792,9 +797,15 @@ unsafe fn looked(hwnd: HWND) {
 
 /// Remembers the colour the menu panels have on this screen.
 fn learn_panel(local: &mut Local, colour: [u8; 3]) {
-    let known = local.panel.unwrap_or(rob_run_core::vision::PANEL_RGB);
-    if (0..3).any(|k| known[k].abs_diff(colour[k]) > 2) {
+    // The colour flickers between a few values as the world moves behind the panels; each
+    // is written down once.
+    let near = |a: &[u8; 3]| (0..3).all(|k| a[k].abs_diff(colour[k]) <= 2);
+    if !local.panels_logged.iter().any(near) {
         crate::log::line(&format!("menu colour on this screen is {},{},{}", colour[0], colour[1], colour[2]));
+        if local.panels_logged.len() >= 16 {
+            local.panels_logged.remove(0);
+        }
+        local.panels_logged.push(colour);
     }
     local.panel = Some(colour);
 }

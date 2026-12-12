@@ -45,12 +45,17 @@ unsafe impl Send for Capture {}
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
 /// Set once capture failed or is not allowed here: GDI from then on, for this run.
 static OFF: AtomicBool = AtomicBool::new(false);
+/// Said once, the first time capture is tried in this run.
+static NOT_YET: Mutex<Option<&'static str>> = Mutex::new(Some("trying Windows.Graphics.Capture for screen copies"));
 
 /// Starts capturing the game window, unless that is already running or not possible.
 /// Cheap to call on every check.
 pub fn start(game: isize, client: Rect) {
     if OFF.load(Ordering::Relaxed) {
         return;
+    }
+    if let Some(why) = NOT_YET.lock().unwrap().take() {
+        crate::log::line(why);
     }
     let mut slot = CAPTURE.lock().unwrap();
     if let Some(c) = slot.as_mut().filter(|c| c.hwnd == game) {
@@ -97,6 +102,25 @@ pub fn copy(area: Rect) -> Option<Vec<u8>> {
     }
 }
 
+/// Windows 11 lets a program capture without the yellow border once it has asked. For a
+/// desktop program the answer comes at once; it is waited for at most 2 s, on its own thread.
+fn ask_for_borderless() {
+    use windows::Graphics::Capture::{GraphicsCaptureAccess, GraphicsCaptureAccessKind};
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new().name("capture-access".into()).spawn(move || {
+        unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
+        }
+        let answer = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless).and_then(|op| op.get());
+        let _ = tx.send(answer.map(|a| a.0));
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        Ok(Ok(status)) => crate::log::line(&format!("borderless capture access: {status} (0 means allowed)")),
+        Ok(Err(e)) => crate::log::line(&format!("borderless capture access could not be asked for: {e}")),
+        Err(_) => crate::log::line("borderless capture access: no answer within 2 s"),
+    }
+}
+
 impl Capture {
     unsafe fn new(game: isize, client: (i32, i32)) -> windows::core::Result<Self> {
         let mut device = None;
@@ -123,6 +147,7 @@ impl Capture {
         // Our own copies must not show the mouse pointer, and the game must not get a
         // yellow frame around it. Where the frame cannot be turned off, capture is not used.
         let _ = session.SetIsCursorCaptureEnabled(false);
+        ask_for_borderless();
         let cleanup = |e: windows::core::Error| {
             let _ = session.Close();
             let _ = pool.Close();
