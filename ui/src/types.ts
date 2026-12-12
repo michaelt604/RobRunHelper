@@ -1,12 +1,14 @@
 // Mirrors the Rust types in crates/core (state.rs and friends).
 
 export type Bush = "uncommon" | "epic" | "legendary";
-/** `grow-<room id>`, `reactor`, `freezer`, `workbench` or `tax`. */
+/** `grow-<room id>`, `reactor`, `freezer`, `workbench` or `tax-<settlement id>`. */
 export type TimerKey = string;
 
 export interface GrowTable { pots: (Bush | null)[]; fan: boolean; water_pump: boolean; uv_lamp: boolean }
 /** A grow room with its own timer and up to six tables. */
-export interface GrowRoom { id: number; name: string; tables: GrowTable[] }
+export interface GrowRoom { id: number; name: string; room?: number; tables: GrowTable[] }
+/** A settlement with its own tax timer; `room` is the game's id for it, once seen. */
+export interface Settlement { id: number; name: string; room?: number }
 export interface LabSetup {
   reactor_tier: number; freezer_tier: number; regular_reagents: number; quality_reagents: number;
   mixing_engine: boolean; thermometer: boolean; converter: boolean; scales: boolean; evaporator: boolean; refrigerant: boolean;
@@ -35,7 +37,7 @@ export type PeekKey = "left_alt" | "right_alt" | "caps_lock" | "grave" | "f2" | 
 export interface RunningTimer { started_ms: number; ends_ms: number; auto: boolean; notified: boolean }
 export interface AppState {
   version: number; settings: Settings; lab: LabSetup; jail: JailInputs; raid: RaidInputs; workbench_minutes: number; tax_minutes: number;
-  grow_rooms: GrowRoom[]; log_seen_ms: number; welcomed: boolean; setup_seen: number;
+  grow_rooms: GrowRoom[]; settlements: Settlement[]; log_seen_ms: number; welcomed: boolean; setup_seen: number;
   timers: Partial<Record<TimerKey, RunningTimer>>;
 }
 export interface TableSummary { bushes: number; grow_secs: number; harvest_value: number; per_hour: number; bush_value: number }

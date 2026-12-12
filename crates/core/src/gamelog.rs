@@ -9,8 +9,15 @@
 //! player loaded or collected, so an event only means "used".
 //! Checked on a live game: the lines reach the file within a few seconds.
 //!
-//! Collecting settlement tax writes `Use target: tax_point via TaxPointTargetProvider`
-//! (seen in a real log, 2026-12-11).
+//! Settlement tax: each cash pile taken from the collectors' van writes
+//! `Use target: cash_loot_node_1 via TaxCashPileTargetProvider` (one line per pile,
+//! seen in real logs on 2026-12-11 and 12). An earlier log had
+//! `tax_point via TaxPointTargetProvider` once, for a visit to the van.
+//!
+//! Which settlement: every map load asks for a token for its room,
+//! `[EOS] battle-42da4e4c - Requesting token for room.`, a few lines before `Init role`.
+//! In real logs each settlement kept the same room id across game restarts and server
+//! address changes, while every city load had a new one. So the id names a settlement.
 //!
 //! What tells loading from collecting (seen in a real log, 2026-12-10): cargo is
 //! carried in the hands, so the game puts the held weapon away and takes it out
@@ -44,10 +51,15 @@ pub enum GameEvent {
     HandsFreed,
     /// `Item removed from hands`: the held item was put away, as happens when cargo is picked up.
     HandsTaken,
-    /// Settlement tax was collected at the Debt Collectors' Van (`tax_point via
-    /// TaxPointTargetProvider`). The game writes one line per visit to the van, not one
-    /// per bundle of cash, and no amount.
+    /// A cash pile was taken from the Debt Collectors' Van (`cash_loot_node_1 via
+    /// TaxCashPileTargetProvider`): tax was waiting and was collected. No amount.
     TaxCollected,
+    /// The van itself was used (`tax_point via TaxPointTargetProvider`). Seen once in an
+    /// older log; it does not say whether there was anything to take.
+    TaxPointUsed,
+    /// The map being loaded has this room id (`[EOS] battle-<8 hex digits>`), stable per
+    /// settlement. Comes just before `MapLoaded`.
+    Room(u32),
     /// A map finished loading (`Init role: settler` for a settlement, `citizen` for the city).
     /// The log does not say which settlement, only that the player moved.
     MapLoaded,
@@ -55,6 +67,10 @@ pub enum GameEvent {
 
 /// Maps one log line to an event, or `None` for lines the app does not care about.
 pub fn parse_line(line: &str) -> Option<GameEvent> {
+    if let Some(rest) = line.split_once("[EOS] battle-").map(|p| p.1) {
+        let hex = rest.get(..8)?;
+        return u32::from_str_radix(hex, 16).ok().filter(|_| rest[8..].starts_with(' ')).map(GameEvent::Room);
+    }
     if line.contains("Init role: ") {
         return Some(GameEvent::MapLoaded);
     }
@@ -68,7 +84,8 @@ pub fn parse_line(line: &str) -> Option<GameEvent> {
     let (target, provider) = rest.split_once(" via ")?;
     match (target.trim(), provider.trim()) {
         ("garden_bed", _) => Some(GameEvent::GrowTableUsed),
-        ("tax_point", _) | (_, "TaxPointTargetProvider") => Some(GameEvent::TaxCollected),
+        (_, "TaxCashPileTargetProvider") => Some(GameEvent::TaxCollected),
+        ("tax_point", _) | (_, "TaxPointTargetProvider") => Some(GameEvent::TaxPointUsed),
         (t, "CargoChargeWorkbenchTargetProvider") if t.starts_with("cargo_charge_workbench_lab_freezer_") => Some(GameEvent::FreezerUsed),
         (t, "CargoProductionWorkbenchTargetProvider") if t.starts_with("table_cargo_production_workbench_") => Some(GameEvent::ReactorUsed),
         (t, "CargoOpenWorkbenchTargetProvider") if t.contains("cargo_open_workbench_") && !t.contains("lab_table") => Some(GameEvent::WorkbenchUsed),
@@ -220,7 +237,13 @@ mod tests {
         assert_eq!(p("[Info] Use target: skill_cargo_open_workbench_0_name via CargoOpenWorkbenchTargetProvider"), Some(GameEvent::WorkbenchUsed));
         assert_eq!(p("[Info] Use target: cargo_open_workbench_1_name via CargoOpenWorkbenchTargetProvider"), Some(GameEvent::WorkbenchUsed));
         assert_eq!(p("[Info] Use target: cargo_carparts_name via CargoOpenWorkbenchSlotTargetProvider"), Some(GameEvent::WorkbenchSlotUsed));
-        assert_eq!(p("[Info] Use target: tax_point via TaxPointTargetProvider"), Some(GameEvent::TaxCollected));
+        assert_eq!(p("[Info] Use target: tax_point via TaxPointTargetProvider"), Some(GameEvent::TaxPointUsed));
+        assert_eq!(p("[Info] Use target: cash_loot_node_1 via TaxCashPileTargetProvider"), Some(GameEvent::TaxCollected));
+        // Selling at the Black Market uses a cash pile too, with another provider.
+        assert_eq!(p("[Info] Use target: cash_loot_node_1 via BuyerCashLootPointTargetProvider"), None);
+        assert_eq!(p("[EOS] battle-42da4e4c - Requesting token for room."), Some(GameEvent::Room(0x42da4e4c)));
+        assert_eq!(p("[EOS] battle-a780e7e4 - Requesting token for room.\r"), Some(GameEvent::Room(0xa780e7e4)));
+        assert_eq!(p("[EOS] battle-zz - Requesting token for room."), None);
         assert_eq!(p("[Info] Init role: settler"), Some(GameEvent::MapLoaded));
         assert_eq!(p("[Info] Init role: citizen"), Some(GameEvent::MapLoaded));
         assert_eq!(p("[Network] ConnectUpdater.PeerConnect complete id=battle"), None);

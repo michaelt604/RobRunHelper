@@ -39,7 +39,9 @@ fn main() {
     s.start_timer(&TimerId::Reactor, 0, true, &b);
     s.start_timer(&TimerId::Freezer, 57 * min, true, &b);
     s.start_timer(&TimerId::Workbench, 48 * min, true, &b);
-    s.start_timer(&TimerId::Tax, 22 * min, true, &b);
+    let tax = s.add_settlement(None).unwrap();
+    s.rename_settlement(tax, "Hilltop");
+    s.start_timer(&TimerId::Tax(tax), 22 * min, true, &b);
     let now = 60 * min;
 
     // A stand-in for the game picture: dark to bright stripes, so the see-through background can be judged.

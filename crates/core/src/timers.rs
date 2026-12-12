@@ -15,8 +15,9 @@ pub enum TimerId {
     Freezer,
     /// The Cargo Workbench, where stolen cargo is opened.
     Workbench,
-    /// Settlement tax, counted from the last collection at the Debt Collectors' Van.
-    Tax,
+    /// Settlement tax in one settlement, by its id. Counted from the last collection
+    /// at the Debt Collectors' Van.
+    Tax(u32),
 }
 
 impl TimerId {
@@ -27,7 +28,7 @@ impl TimerId {
             TimerId::Reactor => "reactor".into(),
             TimerId::Freezer => "freezer".into(),
             TimerId::Workbench => "workbench".into(),
-            TimerId::Tax => "tax".into(),
+            TimerId::Tax(id) => format!("tax-{id}"),
         }
     }
 
@@ -36,8 +37,10 @@ impl TimerId {
             "reactor" => Some(TimerId::Reactor),
             "freezer" => Some(TimerId::Freezer),
             "workbench" => Some(TimerId::Workbench),
-            "tax" => Some(TimerId::Tax),
-            k => k.strip_prefix("grow-")?.parse().ok().map(TimerId::Grow),
+            k => match k.strip_prefix("tax-") {
+                Some(id) => id.parse().ok().map(TimerId::Tax),
+                None => k.strip_prefix("grow-")?.parse().ok().map(TimerId::Grow),
+            },
         }
     }
 }
@@ -75,6 +78,17 @@ impl TimerBoard {
 
     pub fn reset(&mut self, id: &TimerId) {
         self.running.remove(&id.key());
+    }
+
+    /// Moves a timer saved under an old key to a new one.
+    pub fn rekey(&mut self, old: &str, id: &TimerId) {
+        if let Some(t) = self.running.remove(old) {
+            self.running.insert(id.key(), t);
+        }
+    }
+
+    pub fn has_key(&self, key: &str) -> bool {
+        self.running.contains_key(key)
     }
 
     pub fn get(&self, id: &TimerId) -> Option<&RunningTimer> {
@@ -130,9 +144,10 @@ mod tests {
 
     #[test]
     fn keys_round_trip_and_survive_json() {
-        for id in [TimerId::Grow(7), TimerId::Reactor, TimerId::Freezer, TimerId::Workbench, TimerId::Tax] {
+        for id in [TimerId::Grow(7), TimerId::Reactor, TimerId::Freezer, TimerId::Workbench, TimerId::Tax(3)] {
             assert_eq!(TimerId::parse(&id.key()), Some(id));
         }
+        assert_eq!(TimerId::parse("tax"), None, "the old single tax timer is moved by AppState::sanitize");
         let mut b = TimerBoard::default();
         b.start(&TimerId::Freezer, 5, 1.0, true);
         let json = serde_json::to_string(&b).unwrap();

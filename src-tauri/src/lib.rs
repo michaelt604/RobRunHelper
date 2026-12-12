@@ -119,7 +119,7 @@ impl AppCtx {
         let grow = b.grow_base_min * 60.0;
         Snapshot {
             summary: state.summary(b),
-            durations: Durations { grow, reactor: dur(TimerId::Reactor), freezer: dur(TimerId::Freezer), workbench: dur(TimerId::Workbench), tax: dur(TimerId::Tax) },
+            durations: Durations { grow, reactor: dur(TimerId::Reactor), freezer: dur(TimerId::Freezer), workbench: dur(TimerId::Workbench), tax: state.tax_minutes as f64 * 60.0 },
             game_running: self.game_running.load(Ordering::Relaxed),
             overlay_test: self.overlay.test_mode(),
             app_version: app.package_info().version.to_string(),
@@ -226,6 +226,9 @@ pub fn run() {
             commands::grow_room_add,
             commands::grow_room_rename,
             commands::grow_room_remove,
+            commands::settlement_add,
+            commands::settlement_rename,
+            commands::settlement_remove,
             commands::overlay_test,
             commands::check_update,
             commands::install_update,

@@ -10,9 +10,10 @@ pub fn load(app: AppHandle, ctx: State<AppCtx>) -> Snapshot {
     ctx.snapshot(&app)
 }
 
-/// Saves what the user changed on a page. Timers and the list of grow rooms are owned
-/// by the app (a harvest can add a room at any moment), so the window's copy is ignored
-/// for those, except for the tables it set up in rooms that still exist.
+/// Saves what the user changed on a page. Timers, the list of grow rooms and the list of
+/// settlements are owned by the app (a harvest or tax collection can add one at any
+/// moment), so the window's copy is ignored for those, except for the tables it set up
+/// in rooms that still exist.
 #[tauri::command]
 pub fn save(app: AppHandle, ctx: State<AppCtx>, mut state: AppState) -> Snapshot {
     state.sanitize();
@@ -26,8 +27,10 @@ pub fn save(app: AppHandle, ctx: State<AppCtx>, mut state: AppState) -> Snapshot
             }
         }
         state.grow_rooms = rooms;
+        state.settlements = cur.settlements.clone();
         state.sanitize();
         state.visit_room = cur.visit_room;
+        state.current_room = cur.current_room;
         state.log_seen_ms = cur.log_seen_ms;
         state.pending_use = cur.pending_use.clone();
         state.drop_hidden_timers();
@@ -86,6 +89,32 @@ pub fn grow_room_rename(app: AppHandle, ctx: State<AppCtx>, id: u32, name: Strin
 #[tauri::command]
 pub fn grow_room_remove(app: AppHandle, ctx: State<AppCtx>, id: u32) -> Snapshot {
     ctx.state.lock().unwrap().remove_grow_room(id);
+    ctx.save();
+    ctx.refresh_hud();
+    ctx.snapshot(&app)
+}
+
+/// Adds a settlement tax timer by hand (they are also added automatically on a first
+/// collection in a settlement).
+#[tauri::command]
+pub fn settlement_add(app: AppHandle, ctx: State<AppCtx>) -> Snapshot {
+    ctx.state.lock().unwrap().add_settlement(None);
+    ctx.save();
+    ctx.refresh_hud();
+    ctx.snapshot(&app)
+}
+
+#[tauri::command]
+pub fn settlement_rename(app: AppHandle, ctx: State<AppCtx>, id: u32, name: String) -> Snapshot {
+    ctx.state.lock().unwrap().rename_settlement(id, &name);
+    ctx.save();
+    ctx.refresh_hud();
+    ctx.snapshot(&app)
+}
+
+#[tauri::command]
+pub fn settlement_remove(app: AppHandle, ctx: State<AppCtx>, id: u32) -> Snapshot {
+    ctx.state.lock().unwrap().remove_settlement(id);
     ctx.save();
     ctx.refresh_hud();
     ctx.snapshot(&app)
