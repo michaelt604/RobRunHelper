@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn lists_running_timers_ready_first_with_a_session_line() {
-        let b = Balance::default();
+        let b = Balance { freezer_base_min: 30.0, ..Balance::default() };
         let mut s = AppState::default();
         let mut session = Session::default();
         assert_eq!(content(&s, &session, &[], 0), Content { timers: vec![], sets: vec![], footer: "This session: 0 min".into() });
