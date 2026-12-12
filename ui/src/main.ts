@@ -103,7 +103,9 @@ const stepper = (label: string, value: number, key: string, img: string) =>
 
 // ---------- pages ----------
 
-interface TimerView { key: TimerKey; title: string; idle: string; secs: number; room?: number; extra?: string }
+/** A timer the user names and can remove: a grow room or a settlement's tax. */
+interface Named { id: number; label: string; kind: string; nameField: "room-name" | "tax-name"; remove: "room-remove" | "tax-remove" }
+interface TimerView { key: TimerKey; title: string; idle: string; secs: number; named?: Named; extra?: string }
 
 function timerCard(t: TimerView): string {
   const run = snap.state.timers[t.key];
@@ -113,19 +115,20 @@ function timerCard(t: TimerView): string {
   const pct = run ? Math.min(100, Math.max(0, 100 * (1 - left / (total || 1)))) : 0;
   const label = run ? (done ? "Finished" : "Time left") : t.idle;
   const readout = run ? (done ? "Ready" : clock(left)) : clock(total);
-  const title = t.room === undefined
+  const n = t.named;
+  const title = n === undefined
     ? `<h2>${t.title}</h2>`
-    : `<input class="name hd" aria-label="Grow room name" maxlength="40" data-c="room-name" data-n="${t.room}">`;
+    : `<input class="name hd" aria-label="${n.label}" maxlength="40" data-c="${n.nameField}" data-n="${n.id}">`;
   return `<section class="card">
     <div class="row timer-head">${title}${run?.auto ? '<span class="pill">Started automatically</span>' : ""}</div>
-    <div class="muted">${label}</div>
+    <div class="muted">${n ? `${n.kind} · ` : ""}${label}</div>
     <div class="num big ${done ? "gold" : ""}">${readout}</div>
     <div class="bar"><div style="width:${pct}%"></div></div>
     ${t.extra ?? ""}
     <div class="wrap">
       <button class="btn primary" data-a="timer-start" data-k="${t.key}">${run ? "Restart" : "Start now"}</button>
       ${run ? `<button class="btn" data-a="timer-reset" data-k="${t.key}">Reset</button>` : ""}
-      ${t.room === undefined ? "" : `<button class="btn" data-a="room-remove" data-n="${t.room}">Remove</button>`}
+      ${n === undefined ? "" : `<button class="btn" data-a="${n.remove}" data-n="${n.id}">Remove</button>`}
     </div>
   </section>`;
 }
@@ -133,7 +136,8 @@ function timerCard(t: TimerView): string {
 function pageTimers(): string {
   const d = snap.durations;
   const rooms: TimerView[] = snap.state.grow_rooms.map((r) => ({ key: `grow-${r.id}`, title: r.name, idle: "Next harvest takes",
-    secs: snap.summary.grow.rooms.find((g) => g.id === r.id)?.grow_secs ?? d.grow, room: r.id }));
+    secs: snap.summary.grow.rooms.find((g) => g.id === r.id)?.grow_secs ?? d.grow,
+    named: { id: r.id, label: "Grow room name", kind: "Grow room", nameField: "room-name", remove: "room-remove" } }));
   const showLab = snap.state.settings.chem_lab_timers;
   const lab: TimerView[] = [
     { key: "reactor", title: "Reactor", idle: "One reagent takes", secs: d.reactor },
@@ -141,16 +145,21 @@ function pageTimers(): string {
     { key: "workbench", title: "Cargo Workbench", idle: "Opening takes", secs: d.workbench, extra: `<div class="wrap">${
       [30, 60].map((m) => tog(m + " min", snap.state.workbench_minutes === m, "workbench-min", `data-n="${m}"`)).join("")}</div>` },
   ];
-  if (snap.state.settings.tax_timer) {
-    const m = snap.state.tax_minutes;
-    lab.push({ key: "tax", title: "Settlement tax", idle: "Next collection in", secs: d.tax, extra: `<div class="row"><span>Wait between collections</span><span class="step">
-      <button class="btn" aria-label="Shorter wait" data-a="tax-min" data-n="-5">−</button><span class="num" style="white-space:nowrap">${m} min</span>
-      <button class="btn" aria-label="Longer wait" data-a="tax-min" data-n="5">+</button></span></div>` });
-  }
-  const hint = rooms.length ? "" : `<p class="muted">A grow room timer appears the first time you harvest. A harvest in another settlement while that timer is still counting adds a second one.</p>`;
+  const showTax = snap.state.settings.tax_timer;
+  const tax: TimerView[] = showTax ? snap.state.settlements.map((s) => ({ key: `tax-${s.id}`, title: s.name, idle: "Next collection in", secs: d.tax,
+    named: { id: s.id, label: "Settlement name", kind: "Settlement tax", nameField: "tax-name", remove: "tax-remove" } })) : [];
+  const hints = [
+    rooms.length ? "" : "A grow room timer appears the first time you harvest, one for each settlement you harvest in.",
+    showTax && !tax.length ? "A tax timer appears the first time you collect tax at a settlement's van, one for each settlement." : "",
+  ].filter(Boolean).map((h) => `<p class="muted">${h}</p>`).join("");
   const shown = showLab ? lab : lab.filter((t) => t.key === "workbench");
-  return `<div class="grid">${[...rooms, ...shown].map(timerCard).join("")}</div>${hint}
-    <div class="row foot"><button class="btn" data-a="room-add">Add a grow room timer</button>
+  const m = snap.state.tax_minutes;
+  const wait = showTax ? `<span class="step"><span>Tax every</span><span class="step">
+      <button class="btn" aria-label="Shorter wait" data-a="tax-min" data-n="-5">−</button><span class="num" style="width:auto;white-space:nowrap">${m} min</span>
+      <button class="btn" aria-label="Longer wait" data-a="tax-min" data-n="5">+</button></span></span>` : "";
+  return `<div class="grid">${[...rooms, ...tax, ...shown].map(timerCard).join("")}</div>${hints}
+    <div class="row foot"><span class="wrap" style="align-items:center"><button class="btn" data-a="room-add">Add a grow room timer</button>
+      ${showTax ? `<button class="btn" data-a="tax-add" ${tax.length >= MAX_SETTLEMENTS ? "disabled" : ""}>Add a tax timer</button>` : ""}${wait}</span>
       <span class="narrow">${sw("Chem Lab timers", showLab, "set", "chem_lab_timers")}</span></div>`;
 }
 
@@ -162,12 +171,15 @@ function fillNames() {
   for (const el of document.querySelectorAll<HTMLInputElement>('input[data-c="room-name"]')) {
     el.value = snap.state.grow_rooms.find((r) => r.id === Number(el.dataset.n))?.name ?? "";
   }
+  for (const el of document.querySelectorAll<HTMLInputElement>('input[data-c="tax-name"]')) {
+    el.value = snap.state.settlements.find((s) => s.id === Number(el.dataset.n))?.name ?? "";
+  }
 }
 
 const BUSH_LABEL: Record<Bush, string> = { uncommon: "Uncommon", epic: "Epic", legendary: "Legendary" };
 
-/// Mirrors MAX_GROW_ROOMS and MAX_TABLES_PER_ROOM in crates/core/src/state.rs.
-const MAX_ROOMS = 8, MAX_TABLES = 6;
+/// Mirrors MAX_GROW_ROOMS, MAX_TABLES_PER_ROOM and MAX_SETTLEMENTS in crates/core/src/state.rs.
+const MAX_ROOMS = 8, MAX_TABLES = 6, MAX_SETTLEMENTS = 8;
 
 const GROW_UPS: ["fan" | "water_pump" | "uv_lamp", string, string, string][] = [["fan", "Fan", "fan", "Fan"], ["water_pump", "Water Pump", "water-pump", "Pump"], ["uv_lamp", "UV Lamp", "uv-lamp", "UV"]];
 
@@ -661,6 +673,8 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     armedRemove = 0;
     void call("grow_room_remove", { id });
   },
+  "tax-add": () => void call("settlement_add"),
+  "tax-remove": (d) => void call("settlement_remove", { id: Number(d.n) }),
   "workbench-min": (d) => edit((s) => { s.workbench_minutes = Number(d.n); }),
   "tax-min": (d) => edit((s) => { s.tax_minutes = Math.min(600, Math.max(5, s.tax_minutes + Number(d.n))); }),
   "table-add": (d) => editRoom(d, (r) => { if (r.tables.length < MAX_TABLES) r.tables.push({ pots: Array(6).fill(null), fan: false, water_pump: false, uv_lamp: false }); }),
@@ -750,6 +764,9 @@ document.addEventListener("change", (e) => {
   if (el.dataset?.c === "room-name") {
     el.blur();
     void call("grow_room_rename", { id: Number(el.dataset.n), name: el.value });
+  } else if (el.dataset?.c === "tax-name") {
+    el.blur();
+    void call("settlement_rename", { id: Number(el.dataset.n), name: el.value });
   } else if (el.dataset?.c === "container-name") {
     el.blur();
     void call("container_rename", { id: Number(el.dataset.n), name: el.value });

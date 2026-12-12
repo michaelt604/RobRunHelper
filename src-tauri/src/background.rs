@@ -205,7 +205,10 @@ fn check_timers(app: &AppHandle) {
                 TimerId::Reactor => "The reactor has finished cooking.".into(),
                 TimerId::Freezer => "The freezer load is done.".into(),
                 TimerId::Workbench => "The Cargo Workbench has finished.".into(),
-                TimerId::Tax => "Settlement tax should be ready to collect.".into(),
+                TimerId::Tax(id) => match state.settlement_name(id) {
+                    Some(name) => format!("Tax should be ready to collect in {name}."),
+                    None => "Settlement tax should be ready to collect.".into(),
+                },
             })
             .collect();
         (finished, (state.settings.notify_on_finish, state.settings.sound_on_finish))

@@ -59,8 +59,8 @@ pub struct Settings {
     pub pill_size: PillSize,
     /// Show and run the reactor and freezer timers. Off for players with no chem lab.
     pub chem_lab_timers: bool,
-    /// Keep a timer for the next settlement tax collection. For settlement owners;
-    /// when off the timer is neither started nor shown.
+    /// Keep a timer for the next tax collection in each settlement. For settlement
+    /// owners; when off the timers are neither started nor shown.
     pub tax_timer: bool,
     /// Show the Raid page (decoder calculator).
     pub raid_page: bool,
@@ -159,6 +159,8 @@ pub struct AppState {
     /// Grow rooms, one per settlement the player grows in. Each has one timer and
     /// up to `MAX_TABLES_PER_ROOM` tables.
     pub grow_rooms: Vec<GrowRoom>,
+    /// Settlements the player collects tax in, each with its own tax timer.
+    pub settlements: Vec<Settlement>,
     pub timers: TimerBoard,
     /// Time of the newest game log event already acted on. Lets the app pick up what
     /// it missed while it was closed without acting twice on what it already saw.
@@ -172,6 +174,10 @@ pub struct AppState {
     /// after a restart the app cannot know which settlement the player is in.
     #[serde(skip)]
     pub visit_room: Option<u32>,
+    /// The game's room id for the map the player is on (see `GameEvent::Room`). Not
+    /// saved: the app reads it again from the log when it starts.
+    #[serde(skip)]
+    pub current_room: Option<u32>,
     /// A station use whose meaning (loaded or collected) is not known yet. Not saved.
     #[serde(skip)]
     pub pending_use: Option<PendingUse>,
@@ -201,6 +207,10 @@ enum UseKind {
 pub struct GrowRoom {
     pub id: u32,
     pub name: String,
+    /// The game's room id for the settlement it is in, once a harvest has been seen
+    /// there. Rooms from before the app read room ids have none until their next harvest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<u32>,
     /// The room's tables, as entered on the Grow room page. Empty for a room nobody set
     /// up (often a party member's), which then times with the base grow time.
     #[serde(default)]
@@ -208,6 +218,21 @@ pub struct GrowRoom {
 }
 
 pub const MAX_GROW_ROOMS: usize = 8;
+
+/// A settlement the player collects tax in. The game shows no settlement names, so the
+/// player names each one once; the app tells them apart by the game's room id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Settlement {
+    pub id: u32,
+    pub name: String,
+    /// The game's room id for this settlement. None for one added by hand or kept from
+    /// the old single tax timer, until the next collection gives it one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<u32>,
+}
+
+/// An owner can hold up to five settlements; three more for ones added by hand.
+pub const MAX_SETTLEMENTS: usize = 8;
 /// How far through its run a grow timer must be for a harvest to count as that room's
 /// next harvest. Our time is an estimate from the upgrades entered, and a harvest a few
 /// minutes ahead of it used to be taken for a second grow room.
@@ -228,11 +253,13 @@ impl Default for AppState {
             workbench_minutes: 30,
             tax_minutes: 60,
             grow_rooms: Vec::new(),
+            settlements: Vec::new(),
             timers: TimerBoard::default(),
             log_seen_ms: 0,
             welcomed: false,
             setup_seen: 0,
             visit_room: None,
+            current_room: None,
             pending_use: None,
         }
     }
@@ -278,8 +305,23 @@ impl AppState {
         }
         self.workbench_minutes = self.workbench_minutes.clamp(1, 600);
         self.tax_minutes = self.tax_minutes.clamp(5, 600);
+        // The single tax timer from before each settlement had its own becomes the first
+        // settlement's; its next collection tells the app which settlement that is.
+        if self.timers.has_key("tax") {
+            let id = match self.settlements.first() {
+                Some(s) => s.id,
+                None => self.add_settlement(None).expect("the list is empty"),
+            };
+            self.timers.rekey("tax", &TimerId::Tax(id));
+        }
+        self.settlements.truncate(MAX_SETTLEMENTS);
+        for st in &mut self.settlements {
+            st.name = clean_name(&st.name).unwrap_or_else(|| format!("Settlement {}", st.id));
+        }
         if !self.settings.tax_timer {
-            self.timers.reset(&TimerId::Tax);
+            for id in self.settlements.iter().map(|s| s.id).collect::<Vec<_>>() {
+                self.timers.reset(&TimerId::Tax(id));
+            }
         }
         self.raid.sanitize(&b);
         self.grow_rooms.truncate(MAX_GROW_ROOMS);
@@ -327,8 +369,38 @@ impl AppState {
         }
         let id = self.grow_rooms.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         let tables = if with_table { vec![GrowTable::empty(&Balance::default())] } else { Vec::new() };
-        self.grow_rooms.push(GrowRoom { id, name: format!("Grow room {id}"), tables });
+        self.grow_rooms.push(GrowRoom { id, name: format!("Grow room {id}"), room: None, tables });
         Some(id)
+    }
+
+    /// Adds a settlement named "Settlement N" with a tax timer. `room` is the game's
+    /// room id when the app saw a collection there. `None` when the list is full.
+    pub fn add_settlement(&mut self, room: Option<u32>) -> Option<u32> {
+        if self.settlements.len() >= MAX_SETTLEMENTS {
+            return None;
+        }
+        let id = self.settlements.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        self.settlements.push(Settlement { id, name: format!("Settlement {id}"), room });
+        Some(id)
+    }
+
+    pub fn rename_settlement(&mut self, id: u32, name: &str) -> bool {
+        match (self.settlements.iter_mut().find(|s| s.id == id), clean_name(name)) {
+            (Some(st), Some(name)) => {
+                st.name = name;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn remove_settlement(&mut self, id: u32) {
+        self.settlements.retain(|s| s.id != id);
+        self.timers.reset(&TimerId::Tax(id));
+    }
+
+    pub fn settlement_name(&self, id: u32) -> Option<&str> {
+        self.settlements.iter().find(|s| s.id == id).map(|s| s.name.as_str())
     }
 
     pub fn rename_grow_room(&mut self, id: u32, name: &str) -> bool {
@@ -386,7 +458,7 @@ impl AppState {
             TimerId::Reactor => Some(self.lab.reactor_secs_per_reagent(b)),
             TimerId::Freezer => Some(self.lab.freezer_secs_per_load(b)),
             TimerId::Workbench => Some(self.workbench_minutes as f64 * 60.0),
-            TimerId::Tax => Some(self.tax_minutes as f64 * 60.0),
+            TimerId::Tax(id) => self.settlement_name(*id).map(|_| self.tax_minutes as f64 * 60.0),
         }
     }
 
@@ -422,11 +494,15 @@ impl AppState {
     /// cargo picked up does not, and clears a finished timer. With no hands line the
     /// grow table rule applies. Call `tick` regularly so a held use is not left waiting.
     ///
-    /// Settlement tax: the log has one line per visit to the collectors' van and does
-    /// not say whether there was anything to take. So it follows the grow table rule:
-    /// a visit starts the timer when it is idle or finished, and a visit in the middle
-    /// of a run (checking an empty van) changes nothing. It needs both its own switch
-    /// (`tax_timer`) and `auto_timers` to be on.
+    /// Grow rooms and settlements are told apart by the game's room id for the map
+    /// (`GameEvent::Room`), which stays the same for a settlement. Rooms and settlements
+    /// saved before the app read room ids get one at their next harvest or collection,
+    /// picked by the rule above.
+    ///
+    /// Settlement tax: each cash pile taken from the van means tax was waiting, so it
+    /// (re)starts that settlement's timer, counting from the last pile. A plain van visit
+    /// (`TaxPointUsed`, older logs) may find it empty, so it only starts an idle or
+    /// finished timer. Both need the `tax_timer` switch and `auto_timers` on.
     pub fn on_game_event(&mut self, event: GameEvent, now_ms: u64, b: &Balance) -> bool {
         self.log_seen_ms = self.log_seen_ms.max(now_ms);
         let mut changed = false;
@@ -442,6 +518,10 @@ impl AppState {
         }
         if event == GameEvent::MapLoaded {
             self.visit_room = None;
+            return changed;
+        }
+        if let GameEvent::Room(room) = event {
+            self.current_room = Some(room);
             return changed;
         }
         if hands || !self.settings.auto_timers {
@@ -469,9 +549,17 @@ impl AppState {
             // Touching what a finished station made means it is being emptied.
             GameEvent::ReactorSlotUsed => changed |= self.clear_if_done(&TimerId::Reactor, now_ms),
             GameEvent::WorkbenchSlotUsed => changed |= self.clear_if_done(&TimerId::Workbench, now_ms),
-            GameEvent::TaxCollected if self.settings.tax_timer => changed |= self.settle_use(&TimerId::Tax, now_ms, UseKind::Unknown, b),
-            GameEvent::TaxCollected => {}
-            GameEvent::MapLoaded | GameEvent::HandsFreed | GameEvent::HandsTaken => {}
+            GameEvent::TaxCollected | GameEvent::TaxPointUsed if self.settings.tax_timer => {
+                let Some(id) = self.settlement_for_collection(now_ms) else { return changed };
+                let tid = TimerId::Tax(id);
+                changed |= if event == GameEvent::TaxCollected {
+                    self.start_timer(&tid, now_ms, true, b)
+                } else {
+                    self.settle_use(&tid, now_ms, UseKind::Unknown, b)
+                };
+            }
+            GameEvent::TaxCollected | GameEvent::TaxPointUsed => {}
+            GameEvent::MapLoaded | GameEvent::Room(_) | GameEvent::HandsFreed | GameEvent::HandsTaken => {}
         }
         changed
     }
@@ -495,6 +583,13 @@ impl AppState {
     /// may have been emptied since. Returns true if a timer changed.
     pub fn catch_up(&mut self, events: &[(u64, GameEvent)], now_ms: u64, b: &Balance) -> bool {
         let from = self.log_seen_ms.max(now_ms.saturating_sub(CATCH_UP_WINDOW_MS));
+        // Which map the player is on comes from the newest room line, however old.
+        if let Some(room) = events.iter().rev().find_map(|(at, e)| match e {
+            GameEvent::Room(r) if *at <= now_ms => Some(*r),
+            _ => None,
+        }) {
+            self.current_room = Some(room);
+        }
         let mut changed = false;
         for (at, event) in events.iter().filter(|(at, _)| *at > from && *at <= now_ms) {
             changed |= self.on_game_event(*event, *at, b);
@@ -535,24 +630,62 @@ impl AppState {
         })
     }
 
-    /// Which grow room a first harvest of a visit belongs to: the room whose timer has
-    /// been ready the longest, else one that is nearly ready, else one that never ran,
-    /// else a new room.
-    fn room_for_new_visit(&mut self, now_ms: u64) -> Option<u32> {
-        let ready = self
-            .grow_rooms
-            .iter()
-            .filter_map(|r| match self.timers.status(&TimerId::Grow(r.id), now_ms) {
-                TimerStatus::Done => self.timers.get(&TimerId::Grow(r.id)).map(|t| (t.ends_ms, r.id)),
-                TimerStatus::Idle => Some((u64::MAX, r.id)),
-                // Harvested a little before our timer ran out: still that room, not a new one.
-                TimerStatus::Running { .. } => self.nearly_done(&TimerId::Grow(r.id), now_ms).then(|| self.timers.get(&TimerId::Grow(r.id)).map(|t| (t.ends_ms, r.id))).flatten(),
-            })
-            .min();
-        match ready {
-            Some((_, id)) => Some(id),
-            None => self.add_grow_room(false),
+    /// Which of `places` (id, room id) a harvest or collection on the current map
+    /// belongs to. The one with the same room id if there is one. Otherwise one that
+    /// could be it by timing: ready the longest, else nearly ready (when `early` is
+    /// allowed), else never run. When the room id is known, only places that have none
+    /// yet can be picked that way. `None` means a new place.
+    fn place_for_visit(&self, places: &[(u32, Option<u32>)], timer: fn(u32) -> TimerId, early: bool, now_ms: u64) -> Option<u32> {
+        let room = self.current_room;
+        if let Some(&(id, _)) = places.iter().find(|(_, r)| room.is_some() && *r == room) {
+            return Some(id);
         }
+        places
+            .iter()
+            .filter(|(_, r)| room.is_none() || r.is_none())
+            .filter_map(|&(id, _)| {
+                let t = timer(id);
+                match self.timers.status(&t, now_ms) {
+                    TimerStatus::Done => self.timers.get(&t).map(|r| (r.ends_ms, id)),
+                    TimerStatus::Idle => Some((u64::MAX, id)),
+                    TimerStatus::Running { .. } => (early && self.nearly_done(&t, now_ms)).then(|| self.timers.get(&t).map(|r| (r.ends_ms, id))).flatten(),
+                }
+            })
+            .min()
+            .map(|(_, id)| id)
+    }
+
+    /// Which grow room a first harvest of a visit belongs to (see `place_for_visit`),
+    /// making a new room when none fits. Gives the room the current room id.
+    fn room_for_new_visit(&mut self, now_ms: u64) -> Option<u32> {
+        let places: Vec<_> = self.grow_rooms.iter().map(|r| (r.id, r.room)).collect();
+        let id = match self.place_for_visit(&places, TimerId::Grow, true, now_ms) {
+            Some(id) => id,
+            None => self.add_grow_room(false)?,
+        };
+        let room = self.current_room;
+        if let Some(r) = self.grow_rooms.iter_mut().find(|r| r.id == id) {
+            r.room = r.room.or(room);
+        }
+        Some(id)
+    }
+
+    /// Which settlement a tax collection belongs to (see `place_for_visit`), adding one
+    /// when none fits. Gives the settlement the current room id.
+    fn settlement_for_collection(&mut self, now_ms: u64) -> Option<u32> {
+        let places: Vec<_> = self.settlements.iter().map(|s| (s.id, s.room)).collect();
+        let id = match self.place_for_visit(&places, TimerId::Tax, false, now_ms) {
+            Some(id) => id,
+            // Room unknown and every timer still counting: most likely an early pile in
+            // the one settlement there is, rather than a new one.
+            None if self.current_room.is_none() && self.settlements.len() == 1 => self.settlements[0].id,
+            None => self.add_settlement(self.current_room)?,
+        };
+        let room = self.current_room;
+        if let Some(s) = self.settlements.iter_mut().find(|s| s.id == id) {
+            s.room = s.room.or(room);
+        }
+        Some(id)
     }
 }
 
@@ -763,30 +896,137 @@ mod tests {
 
     #[test]
     fn collecting_tax_starts_the_tax_timer() {
+        use GameEvent::*;
         let b = Balance::default();
         let mut s = AppState::default();
-        assert!(s.on_game_event(GameEvent::TaxCollected, 0, &b));
-        let t = *s.timers.get(&TimerId::Tax).unwrap();
+        s.on_game_event(Room(0x42da4e4c), 0, &b);
+        assert!(s.on_game_event(TaxCollected, 0, &b));
+        assert_eq!(s.settlements.len(), 1, "the first collection adds a settlement");
+        let id = TimerId::Tax(s.settlements[0].id);
+        let t = *s.timers.get(&id).unwrap();
         assert_eq!((t.started_ms, t.ends_ms, t.auto), (0, 60 * MIN, true));
-        assert!(!s.on_game_event(GameEvent::TaxCollected, 40 * MIN, &b), "checking the van early does not reset the wait");
-        assert!(s.on_game_event(GameEvent::TaxCollected, 61 * MIN, &b), "ready: collecting starts the next wait");
-        assert_eq!(s.timers.get(&TimerId::Tax).unwrap().started_ms, 61 * MIN);
+        // Several piles in a row: the wait counts from the last one.
+        assert!(s.on_game_event(TaxCollected, 30_000, &b));
+        assert_eq!(s.timers.get(&id).unwrap().started_ms, 30_000);
+        // A plain van visit while the wait runs changes nothing; a pile taken does.
+        assert!(!s.on_game_event(TaxPointUsed, 40 * MIN, &b));
+        assert!(s.on_game_event(TaxCollected, 61 * MIN, &b));
+        assert_eq!(s.timers.get(&id).unwrap().started_ms, 61 * MIN);
 
         // The wait is the user's to set.
         s.tax_minutes = 45;
-        assert!(s.start_timer(&TimerId::Tax, 0, false, &b));
-        assert_eq!(s.timers.get(&TimerId::Tax).unwrap().ends_ms, 45 * MIN);
+        assert!(s.start_timer(&id, 0, false, &b));
+        assert_eq!(s.timers.get(&id).unwrap().ends_ms, 45 * MIN);
+        assert!(!s.start_timer(&TimerId::Tax(99), 0, false, &b), "no timer for a settlement that does not exist");
 
         // Switched off: the running timer goes and collections are ignored.
         s.settings.tax_timer = false;
         s.sanitize();
-        assert_eq!(s.timers.status(&TimerId::Tax, MIN), TimerStatus::Idle);
-        assert!(!s.on_game_event(GameEvent::TaxCollected, 200 * MIN, &b));
-        assert_eq!(s.timers.status(&TimerId::Tax, 200 * MIN), TimerStatus::Idle);
+        assert_eq!(s.timers.status(&id, MIN), TimerStatus::Idle);
+        assert!(!s.on_game_event(TaxCollected, 200 * MIN, &b));
+        assert_eq!(s.timers.status(&id, 200 * MIN), TimerStatus::Idle);
         // Automatic timers off: nothing starts by itself, tax included.
         let mut s = AppState::default();
         s.settings.auto_timers = false;
-        assert!(!s.on_game_event(GameEvent::TaxCollected, 0, &b));
+        assert!(!s.on_game_event(TaxCollected, 0, &b));
+        assert!(s.settlements.is_empty());
+    }
+
+    #[test]
+    fn each_settlement_keeps_its_own_tax_timer() {
+        use GameEvent::*;
+        let b = Balance::default();
+        let mut s = AppState::default();
+        // Michael's log, 2026-12-12: tax at 12:00 AM in one settlement, 12:03 AM in another,
+        // then 1:05 AM and 1:11 AM in the same two, with visits to a third in between.
+        let at = |h: u64, m: u64| (24 * 60 + h * 60 + m) * MIN;
+        let visit = |s: &mut AppState, room: u32, t: u64| {
+            s.on_game_event(Room(room), t, &b);
+            s.on_game_event(MapLoaded, t, &b);
+        };
+        visit(&mut s, 0xd135e4cb, at(0, 0) - MIN);
+        assert!(s.on_game_event(TaxCollected, at(0, 0), &b));
+        visit(&mut s, 0x42da4e4c, at(0, 2));
+        assert!(s.on_game_event(TaxCollected, at(0, 3), &b));
+        assert_eq!(s.settlements.len(), 2, "a collection elsewhere while the first still counts is a second settlement");
+        let (south, north) = (s.settlements[0].id, s.settlements[1].id);
+        s.rename_settlement(south, "South");
+        visit(&mut s, 0xa780e7e4, at(0, 20));
+        visit(&mut s, 0xd135e4cb, at(1, 0));
+        for m in [5, 6] {
+            assert!(s.on_game_event(TaxCollected, at(1, m), &b));
+        }
+        visit(&mut s, 0x42da4e4c, at(1, 9));
+        assert!(s.on_game_event(TaxCollected, at(1, 11), &b));
+        assert_eq!(s.settlements.len(), 2);
+        assert_eq!(s.timers.get(&TimerId::Tax(south)).unwrap().started_ms, at(1, 6));
+        assert_eq!(s.timers.get(&TimerId::Tax(north)).unwrap().started_ms, at(1, 11));
+        assert_eq!(s.settlement_name(south), Some("South"));
+        // Both due together: still no mix-up, the room id decides.
+        visit(&mut s, 0x42da4e4c, at(3, 0));
+        assert!(s.on_game_event(TaxCollected, at(3, 1), &b));
+        assert_eq!(s.timers.get(&TimerId::Tax(north)).unwrap().started_ms, at(3, 1));
+        assert_eq!(s.timers.get(&TimerId::Tax(south)).unwrap().started_ms, at(1, 6));
+        s.remove_settlement(south);
+        assert_eq!(s.timers.status(&TimerId::Tax(south), at(3, 2)), TimerStatus::Idle);
+    }
+
+    #[test]
+    fn the_old_single_tax_timer_becomes_the_first_settlements() {
+        use GameEvent::*;
+        let b = Balance::default();
+        let old = r#"{"timers":{"tax":{"started_ms":0,"ends_ms":3600000,"auto":true}}}"#;
+        let mut s = AppState::from_json(old).unwrap();
+        assert_eq!(s.settlements.len(), 1);
+        let first = s.settlements[0].id;
+        assert_eq!(s.timers.get(&TimerId::Tax(first)).unwrap().ends_ms, 60 * MIN);
+        assert!(!s.to_json().contains("\"tax\":"), "the old key is not written back");
+        // Its first collection once ready gives it a room id; another settlement gets its own.
+        s.on_game_event(Room(1), 70 * MIN, &b);
+        s.on_game_event(TaxCollected, 70 * MIN, &b);
+        assert_eq!((s.settlements.len(), s.settlements[0].room), (1, Some(1)));
+        s.on_game_event(Room(2), 72 * MIN, &b);
+        s.on_game_event(TaxCollected, 72 * MIN, &b);
+        assert_eq!(s.settlements.len(), 2);
+        assert_eq!(s.settlements[1].room, Some(2));
+        // Room ids survive a save.
+        assert_eq!(AppState::from_json(&s.to_json()).unwrap().settlements, s.settlements);
+    }
+
+    #[test]
+    fn grow_rooms_follow_the_room_id_too() {
+        use GameEvent::*;
+        let b = Balance::default();
+        let mut s = AppState::default();
+        let visit = |s: &mut AppState, room: u32, t: u64| {
+            s.on_game_event(Room(room), t, &b);
+            s.on_game_event(MapLoaded, t, &b);
+        };
+        visit(&mut s, 10, 0);
+        s.on_game_event(GrowTableUsed, 0, &b);
+        visit(&mut s, 20, 70 * MIN);
+        s.on_game_event(GrowTableUsed, 70 * MIN, &b);
+        // The first room was ready, but this harvest was in another settlement.
+        assert_eq!(s.grow_rooms.len(), 2);
+        visit(&mut s, 10, 80 * MIN);
+        assert!(s.on_game_event(GrowTableUsed, 80 * MIN, &b));
+        assert_eq!(s.grow_rooms.len(), 2);
+        assert_eq!(s.timers.get(&TimerId::Grow(s.grow_rooms[0].id)).unwrap().started_ms, 80 * MIN);
+        assert_eq!(s.timers.get(&TimerId::Grow(s.grow_rooms[1].id)).unwrap().started_ms, 70 * MIN);
+    }
+
+    #[test]
+    fn catching_up_reads_which_map_the_player_is_on() {
+        use GameEvent::*;
+        let b = Balance::default();
+        let mut s = AppState::default();
+        let day = 24 * 60 * MIN;
+        s.log_seen_ms = day;
+        // Entered the settlement before the app last saw the log; collected after.
+        let events = [(day - 5 * MIN, Room(0x42da4e4c)), (day - 5 * MIN, MapLoaded), (day + MIN, TaxCollected)];
+        assert!(s.catch_up(&events, day + 2 * MIN, &b));
+        assert_eq!(s.current_room, Some(0x42da4e4c));
+        assert_eq!(s.settlements[0].room, Some(0x42da4e4c));
     }
 
     #[test]

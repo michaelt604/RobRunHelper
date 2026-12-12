@@ -210,8 +210,7 @@ pub fn content(state: &AppState, session: &Session, sets: &[SetProgress], wall_m
         (TimerId::Reactor, "Reactor".to_string()),
         (TimerId::Freezer, "Freezer".to_string()),
         (TimerId::Workbench, "Cargo Workbench".to_string()),
-        (TimerId::Tax, "Settlement tax".to_string()),
-    ]);
+    ]).chain(state.settlements.iter().map(|s| (TimerId::Tax(s.id), format!("Tax, {}", s.name))));
     let mut rows: Vec<(u64, Row)> = ids
         .filter_map(|(id, label)| {
             let t = state.timers.get(&id)?;

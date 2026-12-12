@@ -18,7 +18,7 @@ fn main() {
     let snapshot = serde_json::json!({
         "collections": { "sets": rob_run_core::collections::set_progress(&stock, &state.settings), "containers": containers },
         "summary": state.summary(&b),
-        "durations": { "grow": b.grow_base_min * 60.0, "reactor": dur(TimerId::Reactor), "freezer": dur(TimerId::Freezer), "workbench": dur(TimerId::Workbench), "tax": dur(TimerId::Tax) },
+        "durations": { "grow": b.grow_base_min * 60.0, "reactor": dur(TimerId::Reactor), "freezer": dur(TimerId::Freezer), "workbench": dur(TimerId::Workbench), "tax": state.tax_minutes as f64 * 60.0 },
         "game_running": std::env::var("GAME").is_ok(), "overlay_test": false, "app_version": "0.1.4", "now_ms": now_ms,
         "update_available": std::env::var("UPDATE").ok(), "game_log_found": std::env::var("NOLOG").is_err(), "exclusive_fullscreen": false,
         "boxes_hidden": false, "pills_hidden": false, "problems": [],

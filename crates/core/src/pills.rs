@@ -89,7 +89,7 @@ pub fn pills(state: &AppState, now_ms: u64) -> Vec<Pill> {
     ids.push((TimerId::Freezer, PillKind::Freezer, "Freezer".into()));
     ids.push((TimerId::Workbench, PillKind::Workbench, "Workbench".into()));
     if state.settings.tax_timer {
-        ids.push((TimerId::Tax, PillKind::Tax, "Tax".into()));
+        ids.extend(state.settlements.iter().map(|s| (TimerId::Tax(s.id), PillKind::Tax, s.name.clone())));
     }
 
     let mut out: Vec<(u64, Pill)> = Vec::new();
@@ -372,10 +372,12 @@ mod tests {
         s.settings.timer_pills = false;
         assert!(pills(&s, MIN).is_empty());
         assert!(pills(&AppState::default(), MIN).is_empty());
-        // The tax timer has a pill of its own, which goes with its switch.
+        // Each settlement's tax timer has a pill named after it, which goes with the tax switch.
         let mut s = sample();
-        s.start_timer(&TimerId::Tax, 0, true, &Balance::default());
-        assert_eq!(pills(&s, MIN).last().map(|p| (p.name.as_str(), p.time.as_str())), Some(("Tax", "59:00")));
+        let id = s.add_settlement(Some(7)).unwrap();
+        s.rename_settlement(id, "Tax Hill");
+        s.start_timer(&TimerId::Tax(id), 0, true, &Balance::default());
+        assert_eq!(pills(&s, MIN).last().map(|p| (p.name.as_str(), p.time.as_str())), Some(("Tax Hill", "59:00")));
         s.settings.tax_timer = false;
         assert!(pills(&s, MIN).iter().all(|p| p.kind != PillKind::Tax));
         assert!(render(&[], 2560, 1440, PillSize::Normal, &Icons::default()).is_none());
