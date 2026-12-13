@@ -50,7 +50,7 @@ pub fn lime_share(bgra: &[u8]) -> f64 {
         return 0.0;
     }
     let lime = bgra
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .filter(|p| {
             let (b, g, r) = (p[0] as i32, p[1] as i32, p[2] as i32);
             g > 200 && r > 150 && r < 235 && b < 110 && g - b > 120
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn lime_share_finds_the_selected_slot() {
         let mut px = vec![0u8; 100 * 4];
-        for p in px.chunks_exact_mut(4).take(12) {
+        for p in px.as_chunks_mut::<4>().0.iter_mut().take(12) {
             p.copy_from_slice(&[51, 251, 197, 255]);
         }
         assert!(tray_showing(&px));
