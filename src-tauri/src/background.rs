@@ -88,9 +88,9 @@ fn spawn_menu_hint(app: AppHandle, path: PathBuf) {
             }
             for l in &lines {
                 if l.contains("RouletteTargetProvider") {
-                    ctx.roulette_used.store(true, Ordering::Relaxed);
+                    ctx.roulette_used.store(crate::wall_ms(), Ordering::Relaxed);
                 } else if l.contains("Init role:") {
-                    ctx.roulette_used.store(false, Ordering::Relaxed);
+                    ctx.roulette_used.store(0, Ordering::Relaxed);
                 }
             }
         }

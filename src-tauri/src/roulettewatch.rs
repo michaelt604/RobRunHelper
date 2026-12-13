@@ -14,6 +14,10 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
+/// How long after the log says the table was used the pill shows, even before the tray is seen.
+#[cfg_attr(not(windows), allow(dead_code))]
+const JUST_SAT_MS: u64 = 60_000;
+
 pub fn spawn(app: AppHandle) {
     let _ = std::thread::Builder::new().name("roulette".into()).spawn(move || run(app));
 }
@@ -94,16 +98,21 @@ fn run(app: AppHandle) {
     let mut watcher = Watcher::default();
     loop {
         std::thread::sleep(Duration::from_secs(1));
-        let used = app.state::<AppCtx>().roulette_used.load(Ordering::Relaxed);
-        if !wanted(&app) || (!used && !watcher.at_table()) {
+        let used_ms = app.state::<AppCtx>().roulette_used.load(Ordering::Relaxed);
+        let now = wall_ms();
+        // Sitting down at the table shows the pill at once, before the chip tray is seen.
+        let just_sat = used_ms != 0 && now.saturating_sub(used_ms) < JUST_SAT_MS;
+        if !wanted(&app) || (used_ms == 0 && !watcher.at_table()) {
             if watcher.at_table() {
                 watcher = Watcher::default();
                 set_at_table(&app, false);
             }
             continue;
         }
-        let now = wall_ms();
-        let Some(view) = window.view(now).filter(|v| v.focused) else { continue };
+        let Some(view) = window.view(now).filter(|v| v.focused) else {
+            set_at_table(&app, watcher.at_table() || just_sat);
+            continue;
+        };
         let area = tray_rect(&view);
         let Some(strip) = capture(area) else { continue };
         let mut look = Look { tray: tray_showing(&strip), ..Look::default() };
@@ -132,7 +141,7 @@ fn run(app: AppHandle) {
             }
         }
         let outcome = watcher.feed(&look, now);
-        set_at_table(&app, watcher.at_table());
+        set_at_table(&app, watcher.at_table() || just_sat);
         if let Some(o) = outcome {
             mark(&app, o);
         }

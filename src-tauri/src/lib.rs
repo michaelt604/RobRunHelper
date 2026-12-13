@@ -57,8 +57,8 @@ pub struct AppCtx {
     pub exclusive_fullscreen: AtomicBool,
     /// On-screen timers hidden with Alt+G until it is pressed again. Not saved.
     pub pills_hidden: AtomicBool,
-    /// Set when the log says the roulette table was used since the last map load.
-    pub roulette_used: AtomicBool,
+    /// When the log last said the roulette table was used (wall ms), 0 when not since the last map load.
+    pub roulette_used: std::sync::atomic::AtomicU64,
     /// The newer version the last check found, if any.
     pub update_available: Mutex<Option<String>>,
 }
@@ -293,7 +293,7 @@ pub fn run() {
                 game_log_found: AtomicBool::new(false),
                 exclusive_fullscreen: AtomicBool::new(false),
                 pills_hidden: AtomicBool::new(false),
-                roulette_used: AtomicBool::new(false),
+                roulette_used: std::sync::atomic::AtomicU64::new(0),
                 update_available: Mutex::new(None),
             });
 
