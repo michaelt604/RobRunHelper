@@ -17,6 +17,7 @@ pub mod pills;
 pub mod process;
 pub mod raid;
 pub mod rarity;
+pub mod roulette;
 pub mod runs;
 pub mod state;
 pub mod stock;

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { pageRuns, startRecap } from "./runs";
+import { pageRoulette, parseMoney } from "./roulette";
 import { onNoteInput, postIssue, saveReport, statusCard, updateBadge } from "./health";
 import { pageSetup, setupGo, setupStep, SETUP_VERSION } from "./setup";
 import { enableTabDrag, isDragging, loadOrder } from "./taborder";
@@ -9,7 +10,7 @@ import type { AppState, Bush, GrowRoom, GrowTable, PeekKey, RaidTarget, RunsView
 // The window is a thin view. All numbers come from the Rust side (crates/core);
 // every change is sent with `save`, which answers with a fresh snapshot.
 
-const TABS = ["Timers", "Grow room", "Chem Lab", "Collections", "Runs", "Raid", "Jail time", "Settings"] as const;
+const TABS = ["Timers", "Grow room", "Chem Lab", "Collections", "Runs", "Raid", "Roulette", "Jail time", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
 let snap: Snapshot;
@@ -548,6 +549,7 @@ function pageSettings(): string {
       ${sw("Chem Lab timers", st.chem_lab_timers, "set", "chem_lab_timers")}
       ${sw("Settlement tax timer", st.tax_timer, "set", "tax_timer")}
       ${sw("Raid page (decoder calculator)", st.raid_page, "set", "raid_page")}
+      ${sw("Roulette page (betting helper)", st.roulette_page, "set", "roulette_page")}
       ${sw(`${key("Alt")}+${key("F")} hides boxes, ${key("Alt")}+${key("G")} hides timers`, st.hotkeys, "set", "hotkeys")}
       ${hidden.map((h) => `<div class="muted">${h}</div>`).join("")}
     </section>
@@ -590,7 +592,7 @@ const PEEK_KEYS: [PeekKey, string][] = [
 
 const PAGES: Record<Tab, () => string> = {
   "Runs": () => pageRuns(runs, snap.state.settings.run_log, snap.state.settings.run_value),
-  "Timers": pageTimers, "Grow room": pageGrow, "Chem Lab": pageLab, "Collections": pageCollections, "Raid": pageRaid, "Jail time": pageJail, "Settings": pageSettings,
+  "Timers": pageTimers, "Grow room": pageGrow, "Chem Lab": pageLab, "Collections": pageCollections, "Raid": pageRaid, "Roulette": () => pageRoulette(snap, { icon, tog, stat }), "Jail time": pageJail, "Settings": pageSettings,
 };
 
 /// Quick setup opens by itself on a fresh install or after an update that adds steps,
@@ -603,7 +605,7 @@ let tabsHtml = "";
 let shownStep = -1;
 
 /// Tabs whose feature is switched off are left out of the bar.
-const shownTabs = () => tabOrder.filter((t) => t !== "Raid" || snap.state.settings.raid_page);
+const shownTabs = () => tabOrder.filter((t) => (t !== "Raid" || snap.state.settings.raid_page) && (t !== "Roulette" || snap.state.settings.roulette_page));
 
 function render() {
   const setup = setupOpen || setupDue();
@@ -689,6 +691,10 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     p.fuses = [0, 0, 0];
     if (k >= 0) p.fuses[k] = findTarget(p.target)?.fuse_slots ?? 0;
   }),
+  "roulette": (d) => void call("roulette", { action: d.k }),
+  "roulette-auto": (d) => edit((s) => { s.roulette.auto_base = d.k === "1"; s.roulette.step = 0; }),
+  "roulette-risk": (d) => edit((s) => { s.roulette.risk = d.k as AppState["roulette"]["risk"]; s.roulette.step = 0; }),
+  "roulette-target": (d) => edit((s) => { s.roulette.target = d.k as AppState["roulette"]["target"]; s.roulette.step = 0; }),
   "jail-grow": () => edit((s) => { s.jail.include_grow_room = !s.jail.include_grow_room; }),
   "tier-toggle": (d) => edit((s) => { const t = d.k as Tier, h = s.settings.hidden_tiers; s.settings.hidden_tiers = h.includes(t) ? h.filter((x) => x !== t) : [...h, t]; }),
   "tier-show": (d) => edit((s) => { s.settings.hidden_tiers = s.settings.hidden_tiers.filter((x) => x !== d.k); }),
@@ -757,6 +763,11 @@ document.addEventListener("change", (e) => {
     const k = Number(el.dataset.k);
     el.blur();
     edit((s) => { s.raid.owned[k] = Math.min(9999, Math.max(0, Math.floor(Number(el.value) || 0))); });
+  } else if (el.dataset?.c === "roulette-base" || el.dataset?.c === "roulette-bankroll") {
+    const v = el.value.trim() === "" ? 0 : parseMoney(el.value);
+    el.blur();
+    if (Number.isNaN(v)) { render(); return; }
+    edit((s) => { if (el.dataset.c === "roulette-base") { s.roulette.base = v; s.roulette.step = 0; } else s.roulette.bankroll = v; s.roulette.step = 0; });
   } else if (el.dataset?.c === "jail") {
     const k = el.dataset.k as "shipments" | "property" | "land" | "cars" | "fuses" | "cash";
     el.blur();

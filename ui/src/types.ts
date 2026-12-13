@@ -28,13 +28,23 @@ export interface Settings {
   start_mode: "game" | "windows" | "manual"; overlay_enabled: boolean; highlight: RarityFilter; box_style: "outline" | "corners"; box_thickness: number;
   auto_timers: boolean; notify_on_finish: boolean; sound_on_finish: boolean; hotkeys: boolean; auto_update: boolean;
   run_log: boolean; run_value: boolean; session_recap: boolean; hotkey_peek: boolean; peek_key: PeekKey;
-  timer_pills: boolean; pill_size: "small" | "normal" | "large"; chem_lab_timers: boolean; tax_timer: boolean; raid_page: boolean;
+  timer_pills: boolean; pill_size: "small" | "normal" | "large"; chem_lab_timers: boolean; tax_timer: boolean; raid_page: boolean; roulette_page: boolean;
   hidden_tiers: Tier[]; hidden_sets: number[];
 }
 export type PeekKey = "left_alt" | "right_alt" | "caps_lock" | "grave" | "f2" | "f3" | "f4" | "mouse4" | "mouse5";
 export interface RunningTimer { started_ms: number; ends_ms: number; auto: boolean; notified: boolean }
+export type RouletteTarget = "red" | "black" | "dozen1" | "dozen2" | "dozen3";
+export interface RouletteInputs { base: number; auto_base: boolean; risk: "safer" | "normal" | "bolder"; target: RouletteTarget; bankroll: number; step: number; profit: number; spins: number; wins: number; busts: number; undo: unknown[] }
+/** One stack: the numbers it covers and what goes on it. */
+export interface Spot { numbers: number[]; amount: number }
+export interface Placement { on_target: boolean; spots: Spot[] }
+export interface RouletteStep { stake: number; placement: Placement; down_if_lost: number; up_if_won: number; affordable: boolean }
+export interface RouletteSummary {
+  ladder: RouletteStep[]; step: number; depth: number; bust_chance: number; bust_cost: number; needed: number;
+  table_depth: number; spot_cap: number; lose_chance: number; base: number; chips: [number, number][];
+}
 export interface AppState {
-  version: number; settings: Settings; lab: LabSetup; jail: JailInputs; raid: RaidInputs; workbench_minutes: number; tax_minutes: number;
+  version: number; settings: Settings; lab: LabSetup; jail: JailInputs; raid: RaidInputs; roulette: RouletteInputs; workbench_minutes: number; tax_minutes: number;
   grow_rooms: GrowRoom[]; log_seen_ms: number; welcomed: boolean; setup_seen: number;
   timers: Partial<Record<TimerKey, RunningTimer>>;
 }
@@ -55,6 +65,7 @@ export interface Summary {
   };
   jail: { counted: number; years: number; capped: boolean; to_next_year: number | null; parts: number[] };
   raid: RaidSummary;
+  roulette: RouletteSummary;
 }
 export interface Problem { key: string; level: "warn" | "note"; title: string; fix: string }
 export interface Snapshot {

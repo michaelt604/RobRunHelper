@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// Bumped when what is built here changes, so older caches are rebuilt.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Counts finished builds, so the overlay knows to load the new thumbnails.
@@ -179,21 +179,31 @@ pub fn refresh() -> bool {
     }
 }
 
+/// Roulette chips for the Roulette page, by value in dollars.
+const CHIP_ICONS: [(&str, &str); 5] = [
+    ("chip-1000", "roulette_chip_1"),
+    ("chip-5000", "roulette_chip_5"),
+    ("chip-25000", "roulette_chip_25"),
+    ("chip-50000", "roulette_chip_50"),
+    ("chip-100000", "roulette_chip_100"),
+];
+
 fn build(bundles: &Path, dir: &Path) -> Result<(), String> {
     let ui = dir.join("ui");
     std::fs::create_dir_all(&ui).map_err(|e| e.to_string())?;
     let templates = icons::build_templates(bundles, rob_run_core::vision::CANONICAL_SLOT)?;
     write(&dir.join("templates.bin"), &templates)?;
 
-    let sprites: Vec<&str> = PAGE_ICONS.iter().map(|p| p.1).chain([TAX_ICON.1]).collect();
-    let items: Vec<&str> = TIMER_ICONS.iter().chain(&RAID_ICONS).map(|p| p.1).collect();
+    // Chips are asked for both ways, by sprite name and by item id, whichever the game uses.
+    let sprites: Vec<&str> = PAGE_ICONS.iter().chain(&CHIP_ICONS).map(|p| p.1).chain([TAX_ICON.1]).collect();
+    let items: Vec<&str> = TIMER_ICONS.iter().chain(&RAID_ICONS).chain(&CHIP_ICONS).map(|p| p.1).collect();
     let found = icons::pictures(bundles, &sprites, &items)?;
     for (file, name) in TIMER_ICONS.iter().chain([&TAX_ICON]) {
         if let Some(icon) = found.get(*name) {
             write(&dir.join(format!("{file}.png")), &png(&icons::fit(icon, 64))?)?;
         }
     }
-    for (file, name) in PAGE_ICONS.iter().chain(&RAID_ICONS) {
+    for (file, name) in PAGE_ICONS.iter().chain(&RAID_ICONS).chain(&CHIP_ICONS) {
         if let Some(icon) = found.get(*name) {
             write(&ui.join(format!("{file}.png")), &png(&icons::fit(icon, 128))?)?;
         }

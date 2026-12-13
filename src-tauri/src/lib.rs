@@ -233,6 +233,7 @@ pub fn run() {
             commands::item_icons,
             commands::container_rename,
             commands::container_forget,
+            commands::roulette,
             runlog::runs_load,
             runlog::runs_clear,
             runlog::recap_show,

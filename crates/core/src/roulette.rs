@@ -1,0 +1,569 @@
+//! Roulette helper: a loss-recovery progression on red, black or a dozen. After a loss
+//! the next bet is sized to win back the whole round plus one first bet; after a win the
+//! round is over. On red or black that is plain doubling; on a dozen (pays 2:1) each bet
+//! is about 1.5 times the last.
+//!
+//! The table takes at most `SPOT_CAP` on any one spot (community guide, not confirmed in
+//! game), so past it the bet is spread over the target's numbers. An equal share `a` per
+//! number returns 36a when one of them hits, exactly what the target returns, with the same
+//! chance: a straight carries a (35:1), a split 2a (17:1), a street 3a (11:1), a six line
+//! 6a (5:1). The fewest spots whose stacks stay under the cap are used. Past the cap on
+//! every single number the ladder ends.
+//!
+//! None of this changes the house edge (1/37 of everything bet): the player wins one first
+//! bet almost every round and very rarely loses the whole ladder.
+
+use serde::{Deserialize, Serialize};
+
+/// Most one spot on the table takes.
+pub const SPOT_CAP: u64 = 200_000;
+/// Smallest chip; every amount is a whole number of these.
+pub const CHIP: u64 = 1_000;
+/// First bet on a fresh install (Rob Run money runs high).
+pub const DEFAULT_BASE: u64 = 25_000;
+/// Undo steps kept.
+const MAX_UNDO: usize = 50;
+/// Longest ladder worked out.
+const MAX_STEPS: usize = 60;
+
+pub const RED: [u8; 18] = [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36];
+pub const BLACK: [u8; 18] = [2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35];
+
+/// What the progression bets on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Target {
+    #[default]
+    Red,
+    Black,
+    Dozen1,
+    Dozen2,
+    Dozen3,
+}
+
+impl Target {
+    pub fn numbers(self) -> Vec<u8> {
+        match self {
+            Target::Red => RED.to_vec(),
+            Target::Black => BLACK.to_vec(),
+            Target::Dozen1 => (1..=12).collect(),
+            Target::Dozen2 => (13..=24).collect(),
+            Target::Dozen3 => (25..=36).collect(),
+        }
+    }
+
+    /// Returned for each dollar on the target when it hits, stake included.
+    pub fn returns(self) -> u64 {
+        36 / self.numbers().len() as u64
+    }
+
+    pub fn lose_chance(self) -> f64 {
+        (37 - self.numbers().len()) as f64 / 37.0
+    }
+
+    /// Ways to cover the target with fewer chips than one per number, biggest groups first.
+    /// Each cover uses groups of one size and covers every number once.
+    fn covers(self) -> Vec<Vec<Vec<u8>>> {
+        match self {
+            // Red or black numbers next to each other on the layout; the rest go on singles.
+            Target::Red => vec![with_singles(&RED, &[[9, 12], [16, 19], [18, 21], [27, 30]])],
+            Target::Black => vec![with_singles(&BLACK, &[[8, 11], [10, 13], [17, 20], [26, 29], [28, 31]])],
+            _ => {
+                let b = self.numbers()[0] - 1;
+                let n = |k: u8| b + k;
+                vec![
+                    vec![(1..=6).map(n).collect(), (7..=12).map(n).collect()],
+                    (0..4).map(|r| (1..=3).map(|k| n(r * 3 + k)).collect()).collect(),
+                    [1, 2, 3, 7, 8, 9].iter().map(|&k| vec![n(k), n(k + 3)]).collect(),
+                ]
+            }
+        }
+    }
+}
+
+fn with_singles(all: &[u8], pairs: &[[u8; 2]]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = pairs.iter().map(|p| p.to_vec()).collect();
+    out.extend(all.iter().filter(|n| !pairs.iter().any(|p| p.contains(n))).map(|&n| vec![n]));
+    out
+}
+
+/// How long a losing streak the first bet is sized to survive, when the app picks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Risk {
+    /// A round is lost about 1 time in 1,000.
+    Safer,
+    /// About 1 in 200.
+    #[default]
+    Normal,
+    /// About 1 in 50.
+    Bolder,
+}
+
+impl Risk {
+    pub fn bust_odds(self) -> f64 {
+        match self {
+            Risk::Safer => 1.0 / 1000.0,
+            Risk::Normal => 1.0 / 200.0,
+            Risk::Bolder => 1.0 / 50.0,
+        }
+    }
+}
+
+/// Chip values at the table, biggest first.
+pub const CHIPS: [u64; 5] = [100_000, 50_000, 25_000, 5_000, 1_000];
+
+/// Fewest chips that make `amount`, as (value, count), biggest first.
+pub fn chips_for(amount: u64) -> Vec<(u64, u64)> {
+    let mut left = amount;
+    CHIPS
+        .iter()
+        .filter_map(|&c| {
+            let n = left / c;
+            left %= c;
+            (n > 0).then_some((c, n))
+        })
+        .collect()
+}
+
+/// Where the session stood before a result was entered, so it can be undone.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    pub step: u32,
+    pub profit: i64,
+    pub spins: u32,
+    pub wins: u32,
+    pub busts: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RouletteInputs {
+    /// First bet of each round, in dollars (whole $1k chips), when the player sets it.
+    pub base: u64,
+    /// The app picks the first bet from the bankroll and `risk` (the default).
+    pub auto_base: bool,
+    pub risk: Risk,
+    pub target: Target,
+    /// Money the player is working with; 0 when not set. Limits how deep the ladder goes
+    /// and, with `auto_base`, sets the first bet.
+    pub bankroll: u64,
+    /// Where the player is now: 0 is the first bet, each loss adds one.
+    pub step: u32,
+    /// Session totals.
+    pub profit: i64,
+    pub spins: u32,
+    /// Rounds that ended in a win.
+    pub wins: u32,
+    /// Rounds that lost every step of the ladder.
+    pub busts: u32,
+    pub undo: Vec<Mark>,
+}
+
+impl Default for RouletteInputs {
+    fn default() -> Self {
+        Self {
+            base: DEFAULT_BASE,
+            auto_base: true,
+            risk: Risk::Normal,
+            target: Target::Red,
+            bankroll: 0,
+            step: 0,
+            profit: 0,
+            spins: 0,
+            wins: 0,
+            busts: 0,
+            undo: Vec::new(),
+        }
+    }
+}
+
+/// One stack on the table.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Spot {
+    /// The numbers the stack covers; all of the target's numbers for a bet on the target itself.
+    pub numbers: Vec<u8>,
+    pub amount: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Placement {
+    /// True for one stack on the target itself (red, black or the dozen box).
+    pub on_target: bool,
+    pub spots: Vec<Spot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Step {
+    /// Everything on the table for this bet.
+    pub stake: u64,
+    pub placement: Placement,
+    /// Lost so far in the round if this bet loses too.
+    pub down_if_lost: u64,
+    /// Won for the round if this bet wins (its winnings less what the round lost before it).
+    pub up_if_won: i64,
+    /// Fits in the bankroll (always true when no bankroll is set).
+    pub affordable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RouletteSummary {
+    /// Every bet of the ladder, first bet first, up to the last one the table caps allow.
+    pub ladder: Vec<Step>,
+    /// The bet to place now (index into `ladder`).
+    pub step: u32,
+    /// How many losses in a row end the round with everything lost.
+    pub depth: u32,
+    /// Chance the round now under way loses every remaining step.
+    pub bust_chance: f64,
+    /// What that bust would cost the round, all told.
+    pub bust_cost: u64,
+    /// Chips still needed to play every remaining step of this round.
+    pub needed: u64,
+    /// Deepest ladder the table caps allow from this first bet, ignoring the bankroll.
+    pub table_depth: u32,
+    pub spot_cap: u64,
+    /// The first bet in use: the player's, or the one picked from the bankroll.
+    pub base: u64,
+    /// Chips for the bet now: per stack, fewest chips biggest first, as (value, count).
+    pub chips: Vec<(u64, u64)>,
+    /// Chance a single bet on the target loses.
+    pub lose_chance: f64,
+}
+
+/// How at least `want` goes on `target` under the cap, or `None` when it cannot.
+pub fn place(want: u64, target: Target) -> Option<Placement> {
+    let want = want.div_ceil(CHIP) * CHIP;
+    if want <= SPOT_CAP {
+        return Some(Placement { on_target: true, spots: vec![Spot { numbers: target.numbers(), amount: want }] });
+    }
+    // Share per number, rounded up to whole chips so a win still covers the round.
+    let k = target.numbers().len() as u64;
+    let each = want.div_ceil(k).div_ceil(CHIP) * CHIP;
+    if each > SPOT_CAP {
+        return None;
+    }
+    for cover in target.covers() {
+        if cover.iter().all(|g| each * g.len() as u64 <= SPOT_CAP) {
+            let spots = cover.into_iter().map(|g| Spot { amount: each * g.len() as u64, numbers: g }).collect();
+            return Some(Placement { on_target: false, spots });
+        }
+    }
+    let spots = target.numbers().into_iter().map(|n| Spot { numbers: vec![n], amount: each }).collect();
+    Some(Placement { on_target: false, spots })
+}
+
+fn stake_of(p: &Placement) -> u64 {
+    p.spots.iter().map(|s| s.amount).sum()
+}
+
+impl RouletteInputs {
+    fn max_base(&self) -> u64 {
+        self.target.numbers().len() as u64 * SPOT_CAP
+    }
+
+    pub fn sanitize(&mut self) {
+        self.base = (self.base / CHIP * CHIP).clamp(CHIP, self.max_base());
+        self.bankroll = self.bankroll.min(1_000_000_000_000);
+        self.undo.truncate(MAX_UNDO);
+        if self.step as usize >= self.ladder().len() {
+            self.step = 0;
+        }
+    }
+
+    /// The bets of the ladder the table allows, first bet first, ignoring the bankroll.
+    fn ladder(&self) -> Vec<(u64, Placement)> {
+        self.ladder_from(self.first_bet())
+    }
+
+    /// The first bet in use. Picked: the biggest (in whole $1k) whose ladder the bankroll
+    /// covers for as many losses in a row as `risk` asks, or as deep as the table goes
+    /// when that is less. Without a bankroll, the player's own first bet.
+    pub fn first_bet(&self) -> u64 {
+        if !self.auto_base || self.bankroll == 0 {
+            return self.base;
+        }
+        let want = (self.risk.bust_odds().ln() / self.target.lose_chance().ln()).ceil() as usize;
+        // Deep ladders get cut short by the table cap; then as deep as the table goes will do.
+        let want = want.min(self.ladder_from(CHIP).len());
+        let fits = |base: u64| {
+            let l = self.ladder_from(base);
+            l.len() >= want && l[..want].iter().map(|(s, _)| s).sum::<u64>() <= self.bankroll
+        };
+        if !fits(CHIP) {
+            return CHIP;
+        }
+        let (mut lo, mut hi) = (1u64, (self.max_base() / CHIP).min(self.bankroll / CHIP).max(1));
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if fits(mid * CHIP) {
+                lo = mid
+            } else {
+                hi = mid - 1
+            }
+        }
+        // Round down to an amount that takes few chips: 25k rather than 27k.
+        let best = lo * CHIP;
+        let step = match best {
+            0..10_000 => CHIP,
+            10_000..100_000 => 5_000,
+            100_000..1_000_000 => 25_000,
+            _ => 100_000,
+        };
+        (best / step * step).max(CHIP)
+    }
+
+    fn ladder_from(&self, base: u64) -> Vec<(u64, Placement)> {
+        let profit_per = self.target.returns() - 1;
+        let mut out = Vec::new();
+        let mut want = base;
+        let mut lost = 0u64;
+        while let Some(p) = place(want, self.target) {
+            let stake = stake_of(&p);
+            lost += stake;
+            out.push((stake, p));
+            if out.len() >= MAX_STEPS {
+                break;
+            }
+            // Next bet wins back everything lost this round plus one first bet.
+            want = (lost + base).div_ceil(profit_per);
+        }
+        out
+    }
+
+    /// How many steps the bankroll pays for (all of them when no bankroll is set).
+    fn depth(&self, ladder: &[(u64, Placement)]) -> u32 {
+        if self.bankroll == 0 {
+            return ladder.len() as u32;
+        }
+        let mut spent = 0;
+        let mut n = 0;
+        for (stake, _) in ladder {
+            spent += stake;
+            if spent > self.bankroll {
+                break;
+            }
+            n += 1;
+        }
+        n.max(1)
+    }
+
+    pub fn summary(&self) -> RouletteSummary {
+        let raw = self.ladder();
+        let depth = self.depth(&raw);
+        let profit_per = self.target.returns() - 1;
+        let mut lost = 0u64;
+        let ladder: Vec<Step> = raw
+            .iter()
+            .enumerate()
+            .map(|(i, (stake, p))| {
+                let before = lost;
+                lost += stake;
+                Step {
+                    stake: *stake,
+                    placement: p.clone(),
+                    down_if_lost: lost,
+                    up_if_won: (stake * profit_per) as i64 - before as i64,
+                    affordable: (i as u32) < depth,
+                }
+            })
+            .collect();
+        let step = self.step.min(depth.saturating_sub(1));
+        let left = depth - step;
+        let needed: u64 = ladder[step as usize..depth as usize].iter().map(|s| s.stake).sum();
+        let now = &ladder[step as usize].placement;
+        let chips = chips_for(now.spots.iter().map(|s| s.amount).min().unwrap_or(0));
+        RouletteSummary {
+            base: self.first_bet(),
+            chips,
+            step,
+            depth,
+            bust_chance: self.target.lose_chance().powi(left as i32),
+            bust_cost: ladder[depth as usize - 1].down_if_lost,
+            needed,
+            table_depth: ladder.len() as u32,
+            spot_cap: SPOT_CAP,
+            lose_chance: self.target.lose_chance(),
+            ladder,
+        }
+    }
+
+    fn mark(&mut self) {
+        self.undo.push(Mark { step: self.step, profit: self.profit, spins: self.spins, wins: self.wins, busts: self.busts });
+        if self.undo.len() > MAX_UNDO {
+            self.undo.remove(0);
+        }
+    }
+
+    /// The bet now on the table won: the round is over, back to the first bet.
+    pub fn won(&mut self) {
+        let s = self.summary();
+        self.mark();
+        self.profit += (s.ladder[s.step as usize].stake * (self.target.returns() - 1)) as i64;
+        self.spins += 1;
+        self.wins += 1;
+        self.step = 0;
+    }
+
+    /// The bet lost: raise, or start over when that was the last step.
+    pub fn lost(&mut self) {
+        let s = self.summary();
+        self.mark();
+        self.profit -= s.ladder[s.step as usize].stake as i64;
+        self.spins += 1;
+        if s.step + 1 >= s.depth {
+            self.busts += 1;
+            self.step = 0;
+        } else {
+            self.step = s.step + 1;
+        }
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(m) = self.undo.pop() {
+            self.step = m.step;
+            self.profit = m.profit;
+            self.spins = m.spins;
+            self.wins = m.wins;
+            self.busts = m.busts;
+        }
+    }
+
+    /// Clears the session totals and goes back to the first bet; setup stays.
+    pub fn new_session(&mut self) {
+        *self = Self { base: self.base, auto_base: self.auto_base, risk: self.risk, target: self.target, bankroll: self.bankroll, ..Self::default() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spread(p: &Placement) -> Vec<u8> {
+        let mut all: Vec<u8> = p.spots.iter().flat_map(|s| s.numbers.clone()).collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn red_doubles_to_the_cap_then_spreads() {
+        let s = RouletteInputs { base: 1_000, ..Default::default() }.summary();
+        let stakes: Vec<u64> = s.ladder.iter().map(|x| x.stake).collect();
+        assert_eq!(&stakes[..8], &[1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000]);
+        assert!(s.ladder[7].placement.on_target);
+        // 256k: 14,223 a number, rounded up to 15k, on 4 splits and 10 singles.
+        assert!(!s.ladder[8].placement.on_target);
+        assert_eq!(s.ladder[8].stake, 18 * 15_000);
+        assert_eq!(s.ladder[8].placement.spots.len(), 14);
+        assert_eq!(s.depth, s.table_depth);
+        assert!(s.table_depth >= 12);
+        assert!(s.ladder.iter().all(|x| x.placement.spots.iter().all(|p| p.amount <= SPOT_CAP)));
+    }
+
+    #[test]
+    fn every_win_covers_the_round() {
+        for target in [Target::Red, Target::Black, Target::Dozen1, Target::Dozen3] {
+            for base in [1_000, 5_000, 25_000, 1_000_000] {
+                let r = RouletteInputs { base, target, ..Default::default() };
+                for st in r.summary().ladder {
+                    assert!(st.up_if_won >= base as i64, "{target:?} base {base} stake {}", st.stake);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spreads_cover_each_number_once_and_pay_the_same() {
+        for t in [Target::Red, Target::Black, Target::Dozen1, Target::Dozen2, Target::Dozen3] {
+            let k = t.numbers().len() as u64;
+            for want in [300_000, 700_000, 1_100_000, 2_000_000, k * SPOT_CAP] {
+                let Some(p) = place(want, t) else { continue };
+                assert_eq!(spread(&p), t.numbers(), "{t:?} {want}");
+                // Every number returns 36 × its share, the same as the target would.
+                let each = p.spots[0].amount / p.spots[0].numbers.len() as u64;
+                for s in &p.spots {
+                    assert_eq!(s.amount, each * s.numbers.len() as u64);
+                    assert!(s.amount <= SPOT_CAP);
+                    let n = &s.numbers;
+                    let ok = match n.len() {
+                        1 => true,
+                        2 => n[1] == n[0] + 3,
+                        3 => n[0] % 3 == 1 && n[2] == n[0] + 2,
+                        6 => n[0] % 3 == 1 && n[5] == n[0] + 5,
+                        _ => false,
+                    };
+                    assert!(ok, "{n:?} is not a bet on the layout");
+                }
+            }
+        }
+        assert!(place(18 * SPOT_CAP + 1_000, Target::Red).is_none());
+        assert!(place(12 * SPOT_CAP + 1_000, Target::Dozen2).is_none());
+    }
+
+    #[test]
+    fn dozen_uses_the_fewest_spots() {
+        assert_eq!(place(390_000, Target::Dozen2).unwrap().spots.len(), 2);
+        assert_eq!(place(780_000, Target::Dozen2).unwrap().spots.len(), 4);
+        assert_eq!(place(1_190_000, Target::Dozen2).unwrap().spots.len(), 6);
+        assert_eq!(place(2_400_000, Target::Dozen2).unwrap().spots.len(), 12);
+    }
+
+    #[test]
+    fn dozen_ladder_wins_back_the_round() {
+        let s = RouletteInputs { base: 1_000, target: Target::Dozen1, ..Default::default() }.summary();
+        let stakes: Vec<u64> = s.ladder.iter().take(6).map(|x| x.stake).collect();
+        assert_eq!(stakes, [1_000, 1_000, 2_000, 3_000, 4_000, 6_000]);
+    }
+
+    #[test]
+    fn first_bet_is_picked_from_the_bankroll() {
+        // Normal risk on red wants 8 losses in a row covered: 255 first bets.
+        let r = RouletteInputs { bankroll: 10_000_000, ..Default::default() };
+        let base = r.first_bet();
+        let s = r.summary();
+        assert_eq!(s.base, base);
+        assert!(s.depth >= 8, "depth {}", s.depth);
+        assert!(s.ladder[..8].iter().map(|x| x.stake).sum::<u64>() <= 10_000_000);
+        assert_eq!(base, 25_000);
+        // The next round amount up would not fit.
+        let bigger = RouletteInputs { base: base + 5_000, auto_base: false, bankroll: 10_000_000, ..Default::default() }.summary();
+        assert!(bigger.depth < 8 || bigger.ladder[..8].iter().map(|x| x.stake).sum::<u64>() > 10_000_000);
+        // Safer means a smaller first bet.
+        let safer = RouletteInputs { bankroll: 10_000_000, risk: Risk::Safer, ..Default::default() }.first_bet();
+        assert!(safer < base);
+        // The player's own first bet wins when picking is off.
+        assert_eq!(RouletteInputs { bankroll: 10_000_000, auto_base: false, base: 50_000, ..Default::default() }.first_bet(), 50_000);
+    }
+
+    #[test]
+    fn chips_are_fewest_biggest_first() {
+        assert_eq!(chips_for(15_000), vec![(5_000, 3)]);
+        assert_eq!(chips_for(256_000), vec![(100_000, 2), (50_000, 1), (5_000, 1), (1_000, 1)]);
+    }
+
+    #[test]
+    fn bankroll_limits_depth() {
+        let s = RouletteInputs { base: 1_000, auto_base: false, bankroll: 255_000, ..Default::default() }.summary();
+        assert_eq!(s.depth, 8);
+        assert_eq!(s.bust_cost, 255_000);
+        assert!((s.bust_chance - (19.0f64 / 37.0).powi(8)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn results_move_the_ladder_and_undo() {
+        let mut r = RouletteInputs { base: 1_000, auto_base: false, bankroll: 7_000, ..Default::default() };
+        r.lost();
+        r.lost();
+        assert_eq!(r.step, 2);
+        assert_eq!(r.profit, -3_000);
+        r.won();
+        assert_eq!((r.step, r.profit, r.wins), (0, 1_000, 1));
+        r.undo();
+        assert_eq!((r.step, r.profit), (2, -3_000));
+        r.lost();
+        assert_eq!((r.step, r.busts, r.profit), (0, 1, -7_000));
+        r.new_session();
+        assert_eq!((r.profit, r.spins, r.bankroll), (0, 0, 7_000));
+    }
+}

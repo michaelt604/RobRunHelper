@@ -197,6 +197,24 @@ pub fn container_forget(app: AppHandle, ctx: State<AppCtx>, id: u32) -> Snapshot
     ctx.snapshot(&app)
 }
 
+/// Roulette helper buttons: `won`, `lost`, `undo` or `new` (a new session).
+#[tauri::command]
+pub fn roulette(app: AppHandle, ctx: State<AppCtx>, action: String) -> Result<Snapshot, String> {
+    {
+        let mut st = ctx.state.lock().unwrap();
+        let r = &mut st.roulette;
+        match action.as_str() {
+            "won" => r.won(),
+            "lost" => r.lost(),
+            "undo" => r.undo(),
+            "new" => r.new_session(),
+            _ => return Err(format!("unknown roulette action: {action}")),
+        }
+    }
+    ctx.save();
+    Ok(ctx.snapshot(&app))
+}
+
 fn base64(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
