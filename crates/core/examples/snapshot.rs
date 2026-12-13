@@ -31,6 +31,10 @@ fn main() {
     state.raid.owned = [12, 20, 4];
     state.roulette.bankroll = 10_000_000;
     state.roulette.step = std::env::var("ROULETTE_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    if std::env::var("ROULETTE_STREAK").is_ok() {
+        state.roulette.strategy = rob_run_core::roulette::Strategy::Streak;
+        state.roulette.base = 25_000;
+    }
     if let Ok(t) = std::env::var("ROULETTE_TARGET") {
         state.roulette.target = serde_json::from_value(serde_json::json!(t)).unwrap();
     }

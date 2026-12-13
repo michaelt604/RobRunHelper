@@ -695,6 +695,8 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
   "roulette": (d) => void call("roulette", { action: d.k }),
   "roulette-auto": (d) => edit((s) => { s.roulette.auto_base = d.k === "1"; s.roulette.step = 0; }),
   "roulette-risk": (d) => edit((s) => { s.roulette.risk = d.k as AppState["roulette"]["risk"]; s.roulette.step = 0; }),
+  "roulette-strategy": (d) => edit((s) => { s.roulette.strategy = d.k as AppState["roulette"]["strategy"]; s.roulette.step = 0; }),
+  "roulette-dozen": (d) => edit((s) => { s.roulette.streak_dozen = d.k as AppState["roulette"]["target"]; s.roulette.step = 0; }),
   "roulette-target": (d) => edit((s) => { s.roulette.target = d.k as AppState["roulette"]["target"]; s.roulette.step = 0; }),
   "jail-grow": () => edit((s) => { s.jail.include_grow_room = !s.jail.include_grow_room; }),
   "tier-toggle": (d) => edit((s) => { const t = d.k as Tier, h = s.settings.hidden_tiers; s.settings.hidden_tiers = h.includes(t) ? h.filter((x) => x !== t) : [...h, t]; }),

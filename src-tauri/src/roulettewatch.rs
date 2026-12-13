@@ -68,6 +68,9 @@ fn badge_rect(v: &GameView) -> Rect {
     Rect { x: cx - half, y: y0, w: 2 * half, h: ((BADGE_BOTTOM - BADGE_TOP) * h) as i32 }
 }
 
+/// Payouts read off the screen may be off by rounding in the panel.
+const CHIP_SLACK: u64 = 1_000;
+
 /// Whether the winning number pays the bet the helper told the player to place.
 fn spin_wins(spin: Spin, target: rob_run_core::roulette::Target) -> Option<bool> {
     use rob_run_core::roulette::Target;
@@ -86,14 +89,20 @@ fn mark(app: &AppHandle, outcome: Option<Outcome>, spin: Option<Spin>) {
         if let Some(sp) = spin {
             st.roulette.spun(sp);
         }
-        let by_spin = spin.and_then(|sp| spin_wins(sp, st.roulette.target));
+        let sum = st.roulette.summary();
+        let now = &sum.ladder[sum.step as usize];
+        let (on, side) = (now.on, now.side);
+        let by_spin = spin.and_then(|sp| spin_wins(sp, on));
+        let zero_hit = spin.is_some_and(|sp| sp.colour == Colour::Green)
+            || (side > 0 && matches!(outcome, Some(Outcome::Won { amount }) if amount.abs_diff(side * 36) <= CHIP_SLACK));
         // The player's own "You" line is the surest sign; without it, the winning number
         // against the bet the page asked for.
         let won = match (outcome, by_spin) {
+            (None, _) => None,
+            _ if zero_hit => Some((side > 0).then_some(side * 36)),
             (Some(Outcome::Won { amount }), _) => Some(Some(amount)),
             (Some(Outcome::Lost), Some(true)) => Some(Some(0)),
             (Some(Outcome::Lost), _) => Some(None),
-            (None, _) => None,
         };
         let Some(won) = won else {
             drop(st);
@@ -102,7 +111,9 @@ fn mark(app: &AppHandle, outcome: Option<Outcome>, spin: Option<Spin>) {
             let _ = app.emit("changed", ());
             return;
         };
-        if won.is_some() {
+        if zero_hit {
+            st.roulette.zero();
+        } else if won.is_some() {
             st.roulette.won();
         } else {
             st.roulette.lost();

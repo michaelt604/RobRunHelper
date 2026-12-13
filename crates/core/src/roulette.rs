@@ -29,6 +29,25 @@ const MAX_STEPS: usize = 60;
 pub const RED: [u8; 18] = [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36];
 pub const BLACK: [u8; 18] = [2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35];
 
+/// Which betting plan the page follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Strategy {
+    /// Raise after a loss to win the round back (doubling on red or black).
+    #[default]
+    Recovery,
+    /// Win-streak ladder: even-money and dozen bets in turn, growing with each win, with a
+    /// side bet on 0 from the third step. Any loss or a 0 starts over; step 8 won banks it.
+    Streak,
+}
+
+/// The streak ladder in first-bet units: (main bet, on a dozen rather than even money, side bet on 0).
+pub const STREAK: [(u64, bool, u64); 8] =
+    [(1, false, 0), (2, true, 0), (4, false, 1), (6, true, 1), (12, false, 3), (18, true, 3), (36, false, 9), (54, true, 9)];
+
+/// Largest streak unit whose biggest side bet on 0 still fits one spot.
+pub const STREAK_MAX_UNIT: u64 = SPOT_CAP / 9 / CHIP * CHIP;
+
 /// What the progression bets on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -159,6 +178,9 @@ pub struct RouletteInputs {
     /// Rounds that lost every step of the ladder.
     pub busts: u32,
     pub undo: Vec<Mark>,
+    pub strategy: Strategy,
+    /// The dozen the streak ladder uses (its even-money steps use `target`, red or black).
+    pub streak_dozen: Target,
     /// Set while the screen reader sees the player at the table. Sent to the window, never
     /// read back from disk.
     #[serde(skip_deserializing)]
@@ -208,6 +230,8 @@ impl Default for RouletteInputs {
             wins: 0,
             busts: 0,
             undo: Vec::new(),
+            strategy: Strategy::Recovery,
+            streak_dozen: Target::Dozen2,
             at_table: false,
             last_read: None,
             spins_seen: Vec::new(),
@@ -242,6 +266,14 @@ pub struct Step {
     pub up_if_won: i64,
     /// Fits in the bankroll (always true when no bankroll is set).
     pub affordable: bool,
+    /// What the main bet is on.
+    pub on: Target,
+    /// Side bet on 0 (streak ladder), 0 when none. Not part of `stake`.
+    pub side: u64,
+    /// Where the round stands if this bet loses: below zero is down.
+    pub net_if_lost: i64,
+    /// Where the round stands if 0 comes up (streak ladder with a side bet).
+    pub net_if_zero: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -291,6 +323,10 @@ pub fn place(want: u64, target: Target) -> Option<Placement> {
     Some(Placement { on_target: false, spots })
 }
 
+fn now_on(s: &RouletteSummary) -> Target {
+    s.ladder[s.step as usize].on
+}
+
 fn stake_of(p: &Placement) -> u64 {
     p.spots.iter().map(|s| s.amount).sum()
 }
@@ -304,8 +340,12 @@ impl RouletteInputs {
         self.base = (self.base / CHIP * CHIP).clamp(CHIP, self.max_base());
         self.bankroll = self.bankroll.min(1_000_000_000_000);
         self.undo.truncate(MAX_UNDO);
-        if self.step as usize >= self.ladder().len() {
+        let depth = if self.strategy == Strategy::Streak { self.streak_summary().ladder.len() } else { self.ladder().len() };
+        if self.step as usize >= depth {
             self.step = 0;
+        }
+        if !matches!(self.streak_dozen, Target::Dozen1 | Target::Dozen2 | Target::Dozen3) {
+            self.streak_dozen = Target::Dozen2;
         }
     }
 
@@ -386,7 +426,64 @@ impl RouletteInputs {
         n.max(1)
     }
 
+    /// Even-money side of the streak ladder: red or black.
+    fn streak_even(&self) -> Target {
+        if matches!(self.target, Target::Red | Target::Black) {
+            self.target
+        } else {
+            Target::Red
+        }
+    }
+
+    /// The streak ladder's unit: the first bet, no bigger than lets 0 take its biggest side bet.
+    pub fn streak_unit(&self) -> u64 {
+        self.base.clamp(CHIP, STREAK_MAX_UNIT)
+    }
+
+    fn streak_summary(&self) -> RouletteSummary {
+        let u = self.streak_unit();
+        let mut net = 0i64;
+        let mut ladder = Vec::new();
+        for (m, dozen, z) in STREAK {
+            let on = if dozen { self.streak_dozen } else { self.streak_even() };
+            let Some(p) = place(m * u, on) else { break };
+            let stake = stake_of(&p);
+            let side = z * u;
+            let win = (stake * (on.returns() - 1)) as i64 - side as i64;
+            ladder.push(Step {
+                stake,
+                placement: p,
+                down_if_lost: (-(net - (stake + side) as i64)).max(0) as u64,
+                up_if_won: net + win,
+                affordable: true,
+                on,
+                side,
+                net_if_lost: net - (stake + side) as i64,
+                net_if_zero: net - stake as i64 + side as i64 * 35,
+            });
+            net += win;
+        }
+        let step = self.step.min(ladder.len() as u32 - 1);
+        let now = &ladder[step as usize].placement;
+        RouletteSummary {
+            base: u,
+            chips: chips_for(now.spots.iter().map(|s| s.amount).min().unwrap_or(0)),
+            step,
+            depth: ladder.len() as u32,
+            bust_chance: 0.0,
+            bust_cost: 0,
+            needed: ladder.iter().map(|s| s.stake + s.side).max().unwrap_or(0),
+            table_depth: ladder.len() as u32,
+            spot_cap: SPOT_CAP,
+            lose_chance: ladder[step as usize].on.lose_chance(),
+            ladder,
+        }
+    }
+
     pub fn summary(&self) -> RouletteSummary {
+        if self.strategy == Strategy::Streak {
+            return self.streak_summary();
+        }
         let raw = self.ladder();
         let depth = self.depth(&raw);
         let profit_per = self.target.returns() - 1;
@@ -403,6 +500,10 @@ impl RouletteInputs {
                     down_if_lost: lost,
                     up_if_won: (stake * profit_per) as i64 - before as i64,
                     affordable: (i as u32) < depth,
+                    on: self.target,
+                    side: 0,
+                    net_if_lost: -(lost as i64),
+                    net_if_zero: -(lost as i64),
                 }
             })
             .collect();
@@ -433,36 +534,65 @@ impl RouletteInputs {
         }
     }
 
-    /// The bet now on the table won: the round is over, back to the first bet.
+    /// The bet now on the table won.
     pub fn won(&mut self) {
         let s = self.summary();
+        let now = &s.ladder[s.step as usize];
+        let (stake, side) = (now.stake, now.side);
         self.mark();
-        let stake = s.ladder[s.step as usize].stake;
-        self.profit += (stake * (self.target.returns() - 1)) as i64;
+        self.profit += (stake * (now.on.returns() - 1)) as i64 - side as i64;
         self.spins += 1;
-        self.wins += 1;
-        self.step = 0;
-        self.record(stake, true);
+        if self.strategy == Strategy::Streak && s.step + 1 < s.depth {
+            // Climb the streak; a round only counts as won once banked.
+            self.step = s.step + 1;
+        } else {
+            self.wins += 1;
+            self.step = 0;
+        }
+        self.record(stake + side, now_on(&s), true);
     }
 
-    /// The bet lost: raise, or start over when that was the last step.
+    /// The bet lost: raise (recovery), or start over.
     pub fn lost(&mut self) {
         let s = self.summary();
+        let now = &s.ladder[s.step as usize];
+        let (stake, side) = (now.stake, now.side);
         self.mark();
-        let stake = s.ladder[s.step as usize].stake;
-        self.profit -= stake as i64;
+        self.profit -= (stake + side) as i64;
         self.spins += 1;
-        self.record(stake, false);
-        if s.step + 1 >= s.depth {
+        if self.strategy == Strategy::Streak {
+            if s.step > 0 {
+                self.busts += 1;
+            }
+            self.step = 0;
+        } else if s.step + 1 >= s.depth {
             self.busts += 1;
             self.step = 0;
         } else {
             self.step = s.step + 1;
         }
+        self.record(stake + side, now_on(&s), false);
     }
 
-    fn record(&mut self, stake: u64, won: bool) {
-        self.bets.push(BetRecord { stake, target: self.target, won, profit: self.profit });
+    /// 0 came up: the main bet lost, the side bet on 0 (if any) paid 35 to 1. The streak
+    /// starts over; on the recovery ladder it is an ordinary loss.
+    pub fn zero(&mut self) {
+        let s = self.summary();
+        let now = &s.ladder[s.step as usize];
+        if now.side == 0 {
+            return self.lost();
+        }
+        let (stake, side) = (now.stake, now.side);
+        self.mark();
+        self.profit += side as i64 * 35 - stake as i64;
+        self.spins += 1;
+        self.wins += 1;
+        self.step = 0;
+        self.record(stake + side, now_on(&s), true);
+    }
+
+    fn record(&mut self, stake: u64, target: Target, won: bool) {
+        self.bets.push(BetRecord { stake, target, won, profit: self.profit });
         if self.bets.len() > MAX_HISTORY {
             self.bets.remove(0);
         }
@@ -504,6 +634,35 @@ impl RouletteInputs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streak_ladder_climbs_on_wins_and_starts_over() {
+        let mut r = RouletteInputs { strategy: Strategy::Streak, base: 10_000, ..RouletteInputs::default() };
+        let s = r.summary();
+        let mains: Vec<u64> = s.ladder.iter().map(|x| x.stake).collect();
+        assert_eq!(mains, [10_000, 20_000, 40_000, 60_000, 120_000, 180_000, 360_000, 540_000]);
+        let sides: Vec<u64> = s.ladder.iter().map(|x| x.side).collect();
+        assert_eq!(sides, [0, 0, 10_000, 10_000, 30_000, 30_000, 90_000, 90_000]);
+        // Units: +1 +4 +3 +11 +9 +33 +27 +99 after each win; from step 3 on a loss still leaves the round level or up.
+        let ups: Vec<i64> = s.ladder.iter().map(|x| x.up_if_won / 10_000).collect();
+        assert_eq!(ups, [1, 5, 8, 19, 28, 61, 88, 187]);
+        let lost: Vec<i64> = s.ladder.iter().map(|x| x.net_if_lost / 10_000).collect();
+        assert_eq!(lost, [-1, -1, 0, 1, 4, 7, 16, 25]);
+        assert_eq!(s.ladder[1].on, Target::Dozen2);
+        assert!(!s.ladder[6].placement.on_target, "360k on red spreads past the cap");
+        r.won();
+        r.won();
+        assert_eq!((r.step, r.profit), (2, 50_000));
+        r.zero();
+        assert_eq!((r.step, r.profit), (0, 50_000 - 40_000 + 350_000));
+        r.won();
+        r.lost();
+        assert_eq!(r.step, 0);
+        // The unit is held down so 9 units on 0 fit one spot.
+        r.base = 25_000;
+        assert_eq!(r.summary().base, 22_000);
+        assert_eq!(r.summary().ladder[7].side, 198_000);
+    }
 
     fn spread(p: &Placement) -> Vec<u8> {
         let mut all: Vec<u8> = p.spots.iter().flat_map(|s| s.numbers.clone()).collect();

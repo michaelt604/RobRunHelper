@@ -34,12 +34,12 @@ export interface Settings {
 export type PeekKey = "left_alt" | "right_alt" | "caps_lock" | "grave" | "f2" | "f3" | "f4" | "mouse4" | "mouse5";
 export interface RunningTimer { started_ms: number; ends_ms: number; auto: boolean; notified: boolean }
 export type RouletteTarget = "red" | "black" | "dozen1" | "dozen2" | "dozen3";
-export interface RouletteInputs { base: number; auto_base: boolean; risk: "safer" | "normal" | "bolder"; target: RouletteTarget; bankroll: number; step: number; profit: number; spins: number; wins: number; busts: number; undo: unknown[]; at_table: boolean; last_read: { won: number | null; at_ms: number } | null;
+export interface RouletteInputs { base: number; auto_base: boolean; risk: "safer" | "normal" | "bolder"; target: RouletteTarget; bankroll: number; step: number; profit: number; spins: number; wins: number; busts: number; undo: unknown[]; strategy: "recovery" | "streak"; streak_dozen: RouletteTarget; at_table: boolean; last_read: { won: number | null; at_ms: number } | null;
   spins_seen: { colour: "red" | "black" | "green"; number: number | null }[]; bets: { stake: number; target: RouletteTarget; won: boolean; profit: number }[] }
 /** One stack: the numbers it covers and what goes on it. */
 export interface Spot { numbers: number[]; amount: number }
 export interface Placement { on_target: boolean; spots: Spot[] }
-export interface RouletteStep { stake: number; placement: Placement; down_if_lost: number; up_if_won: number; affordable: boolean }
+export interface RouletteStep { stake: number; placement: Placement; down_if_lost: number; up_if_won: number; affordable: boolean; on: RouletteTarget; side: number; net_if_lost: number; net_if_zero: number }
 export interface RouletteSummary {
   ladder: RouletteStep[]; step: number; depth: number; bust_chance: number; bust_cost: number; needed: number;
   table_depth: number; spot_cap: number; lose_chance: number; base: number; chips: [number, number][];
