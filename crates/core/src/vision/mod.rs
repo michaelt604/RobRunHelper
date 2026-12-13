@@ -286,7 +286,11 @@ pub fn measure_panel(f: &Frame, screen_h: u32) -> Option<[u8; 3]> {
 /// spaced planks, fences and bricks in the game world are what this rules out.
 fn could_be_panel(c: [u8; 3]) -> bool {
     let [r, g, b] = c.map(i32::from);
-    r - b <= 16 && b - r <= 16 && (g - r).abs() <= 24 && r.min(g).min(b) >= 25 && r.max(g).max(b) <= 140
+    let neutral = r - b <= 16 && b - r <= 16 && (g - r).abs() <= 24;
+    // A bright desert behind the see-through panels warms them evenly, red over green over
+    // blue by about the same steps (89,77,64 on Michael's screen); wood stays far redder.
+    let warmed = r >= g && g >= b && r - b <= 32 && r - g <= 16 && g - b <= 18;
+    (neutral || warmed) && r.min(g).min(b) >= 25 && r.max(g).max(b) <= 140
 }
 
 pub(crate) fn panel_colours(f: &Frame, screen_h: u32) -> Vec<[u8; 3]> {
