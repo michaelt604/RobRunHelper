@@ -28,6 +28,9 @@ pub struct Shared {
     /// player used a container. The overlay checks for it on every round until then.
     pub expect_until: u64,
     pub test_mode: bool,
+    /// The player is at the collection table: its left panel pictures the items the offered
+    /// set needs, so only the bag on the right gets boxes.
+    pub at_table: bool,
     /// Boxes hidden with Alt+F until it is pressed again. Highlights themselves stay on.
     pub hidden: bool,
     /// Items that get a box, changed when sets are hidden. Taken by the overlay thread.
@@ -55,6 +58,7 @@ impl Overlay {
             game_pid: None,
             expect_until: 0,
             test_mode: false,
+            at_table: false,
             hidden: false,
             boxed: Some(rob_run_core::collections::boxed_item_ids(settings)),
             boxed_now: Some(rob_run_core::collections::boxed_item_ids(settings)),
@@ -101,6 +105,11 @@ impl Overlay {
     pub fn expect_menu(&self) {
         let until = now_ms() + 2500;
         self.update(|sh| sh.expect_until = until);
+    }
+
+    /// The game log says what the player used last: true when it was the collection table.
+    pub fn set_at_table(&self, on: bool) {
+        self.update(|sh| sh.at_table = on);
     }
 
     pub fn set_test_mode(&self, on: bool) {

@@ -77,29 +77,9 @@ impl PanelView {
 /// Splits what one look found into its grids, left to right. Narrow groups of tiles (the
 /// equipment column, say) are left out: a container or the bag is at least four slots wide.
 pub fn panels(d: &Detection) -> Vec<PanelView> {
-    if !d.inventory_open || d.slot < 8.0 || d.grid.is_empty() {
-        return Vec::new();
-    }
-    let slot = d.slot as f64;
-    let pitch = slot * (1.0 + GAP_RATIO);
-    let mut tiles: Vec<Rect> = d.grid.clone();
-    tiles.sort_by_key(|r| r.x);
-    let mut groups: Vec<Vec<Rect>> = Vec::new();
-    let mut right = i32::MIN;
-    for t in tiles {
-        if groups.is_empty() || (t.x - right) as f64 > 0.3 * slot {
-            groups.push(Vec::new());
-        }
-        right = right.max(t.x + t.w);
-        groups.last_mut().expect("just pushed").push(t);
-    }
+    let pitch = d.slot as f64 * (1.0 + GAP_RATIO);
     let mut out = Vec::new();
-    for g in groups {
-        let (x0, x1) = (g.iter().map(|r| r.x).min().unwrap_or(0), g.iter().map(|r| r.x + r.w).max().unwrap_or(0));
-        let (y0, y1) = (g.iter().map(|r| r.y).min().unwrap_or(0), g.iter().map(|r| r.y + r.h).max().unwrap_or(0));
-        if ((x1 - x0) as f64) < 3.5 * pitch {
-            continue;
-        }
+    for (x0, x1, y0, y1) in panel_bounds(d) {
         let row_count = (((y1 - y0) as f64 / pitch).round() as usize).clamp(1, 64);
         let mut rows = vec![Row::new(); row_count];
         let inside = |r: &Rect| r.x >= x0 && r.x < x1 && r.y >= y0 && r.y < y1;
@@ -118,6 +98,42 @@ pub fn panels(d: &Detection) -> Vec<PanelView> {
         out.push(PanelView { rows });
     }
     out
+}
+
+/// Where the bag grid starts on screen (its left edge): the rightmost wide grid. On the
+/// collection table's screen everything left of it is the table, whose pictures show what
+/// the offered set needs, not items the player holds.
+pub fn bag_left(d: &Detection) -> Option<i32> {
+    panel_bounds(d).last().map(|b| b.0)
+}
+
+/// The wide grids of one look, left to right, as (left, right, top, bottom).
+fn panel_bounds(d: &Detection) -> Vec<(i32, i32, i32, i32)> {
+    if !d.inventory_open || d.slot < 8.0 || d.grid.is_empty() {
+        return Vec::new();
+    }
+    let slot = d.slot as f64;
+    let pitch = slot * (1.0 + GAP_RATIO);
+    let mut tiles: Vec<Rect> = d.grid.clone();
+    tiles.sort_by_key(|r| r.x);
+    let mut groups: Vec<Vec<Rect>> = Vec::new();
+    let mut right = i32::MIN;
+    for t in tiles {
+        if groups.is_empty() || (t.x - right) as f64 > 0.3 * slot {
+            groups.push(Vec::new());
+        }
+        right = right.max(t.x + t.w);
+        groups.last_mut().expect("just pushed").push(t);
+    }
+    groups
+        .iter()
+        .map(|g| {
+            let (x0, x1) = (g.iter().map(|r| r.x).min().unwrap_or(0), g.iter().map(|r| r.x + r.w).max().unwrap_or(0));
+            let (y0, y1) = (g.iter().map(|r| r.y).min().unwrap_or(0), g.iter().map(|r| r.y + r.h).max().unwrap_or(0));
+            (x0, x1, y0, y1)
+        })
+        .filter(|(x0, x1, _, _)| ((x1 - x0) as f64) >= 3.5 * pitch)
+        .collect()
 }
 
 /// How two rows compare, going by what is where (counts change too easily to count).
@@ -489,6 +505,19 @@ impl Stock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bag_is_the_rightmost_wide_grid() {
+        // The collection table at 1440p: a 6x3 table grid, the 6-wide bag, and the
+        // 2-wide pouch, which is too narrow to count.
+        let slot = 99;
+        let pitch = |n: i32| (n as f64 * 101.35) as i32;
+        let grid = |x: i32, cols: i32, rows: i32| (0..cols).flat_map(move |c| (0..rows).map(move |r| Rect { x: x + pitch(c), y: 360 + pitch(r), w: slot, h: slot }));
+        let d = Detection { inventory_open: true, slot: slot as f32, grid: grid(820, 6, 3).chain(grid(1488, 6, 9)).chain(grid(2286, 2, 2)).collect(), ..Detection::default() };
+        assert_eq!(bag_left(&d), Some(1488));
+        assert_eq!(panels(&d).len(), 2);
+        assert_eq!(bag_left(&Detection::default()), None);
+    }
 
     fn row(items: &[(u8, &str, u32)]) -> Row {
         items.iter().map(|&(col, item, count)| Cell { col, item: item.into(), count }).collect()
