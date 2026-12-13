@@ -50,7 +50,9 @@ pub fn lime_share(bgra: &[u8]) -> f64 {
         return 0.0;
     }
     let lime = bgra
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| {
             let (b, g, r) = (p[0] as i32, p[1] as i32, p[2] as i32);
             g > 200 && r > 150 && r < 235 && b < 110 && g - b > 120
@@ -59,8 +61,11 @@ pub fn lime_share(bgra: &[u8]) -> f64 {
     lime as f64 / px as f64
 }
 
+/// Lime share above which the tray counts as showing.
+pub const TRAY_LIME: f64 = 0.06;
+
 pub fn tray_showing(bgra: &[u8]) -> bool {
-    lime_share(bgra) > 0.06
+    lime_share(bgra) > TRAY_LIME
 }
 
 /// Makes the tray easier to read: grey, digits dark on light in every slot (the lime
@@ -219,6 +224,15 @@ pub struct Watcher {
 }
 
 impl Watcher {
+    /// A short word for the log: away, betting, hidden.
+    pub fn phase_name(&self) -> &'static str {
+        match self.phase {
+            Phase::Away => "away",
+            Phase::Betting(_) => "betting",
+            Phase::Hidden { .. } => "hidden",
+        }
+    }
+
     pub fn at_table(&self) -> bool {
         !matches!(self.phase, Phase::Away)
     }
@@ -237,12 +251,13 @@ impl Watcher {
             Phase::Betting(chips) => Phase::Hidden { since_ms: now_ms, chips, won: None, saw_winners: false }.with(look),
             Phase::Hidden { since_ms, chips, won, saw_winners } if look.tray => {
                 if saw_winners || now_ms.saturating_sub(since_ms) >= SPIN_HIDE_MS {
-                    if chips.bet() != Some(false) {
-                        out = Some(match won {
-                            Some(amount) => Outcome::Won { amount },
-                            None => Outcome::Lost,
-                        });
-                    }
+                    // A "You" line is a win whatever the chip counts said; a loss needs the
+                    // counts not to say that nothing was bet.
+                    out = match won {
+                        Some(amount) => Some(Outcome::Won { amount }),
+                        None if chips.bet() != Some(false) => Some(Outcome::Lost),
+                        None => None,
+                    };
                     Phase::Betting(start(look))
                 } else {
                     // Only the exchange or a menu: the same round goes on.

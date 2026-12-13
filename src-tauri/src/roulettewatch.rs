@@ -96,6 +96,8 @@ fn run(app: AppHandle) {
     };
     let mut window = GameWindow::default();
     let mut watcher = Watcher::default();
+    let (mut last_tray, mut last_text) = (false, String::new());
+    log::line("roulette: watching for the table");
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let used_ms = app.state::<AppCtx>().roulette_used.load(Ordering::Relaxed);
@@ -115,7 +117,9 @@ fn run(app: AppHandle) {
         };
         let area = tray_rect(&view);
         let Some(strip) = capture(area) else { continue };
-        let mut look = Look { tray: tray_showing(&strip), ..Look::default() };
+        let lime = lime_share(&strip);
+        let mut look = Look { tray: lime > TRAY_LIME, ..Look::default() };
+        let mut seen_text = String::new();
         if look.tray {
             let (big, w2, h2) = tray_for_reading(&strip, area.w as usize, area.h as usize);
             if let Ok(words) = recognise(&engine, &big, w2 as i32, h2 as i32) {
@@ -136,11 +140,28 @@ fn run(app: AppHandle) {
             let r = winners_rect(&view);
             if let Some(px) = capture(r) {
                 if let Ok(words) = recognise(&engine, &px, r.w, r.h) {
-                    look.winners = winners(&lines(&words));
+                    let text = lines(&words);
+                    look.winners = winners(&text);
+                    seen_text = text.join(" | ");
                 }
             }
         }
+        let before = watcher.phase_name();
         let outcome = watcher.feed(&look, now);
+        if before != watcher.phase_name() || look.tray != last_tray || (look.winners.is_some() && seen_text != last_text) {
+            log::line(&format!(
+                "roulette: {before} -> {}, tray lime {:.1}%, chips {:?}, winners {:?}{}",
+                watcher.phase_name(),
+                lime * 100.0,
+                look.chips,
+                look.winners,
+                if seen_text.is_empty() { String::new() } else { format!(", read: {}", seen_text.chars().take(200).collect::<String>()) }
+            ));
+        }
+        last_tray = look.tray;
+        if !seen_text.is_empty() {
+            last_text = seen_text;
+        }
         set_at_table(&app, watcher.at_table() || just_sat);
         if let Some(o) = outcome {
             mark(&app, o);
