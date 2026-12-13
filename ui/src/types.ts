@@ -10,6 +10,8 @@ export interface GrowRoom { id: number; name: string; tables: GrowTable[] }
 export interface LabSetup {
   reactor_tier: number; freezer_tier: number; regular_reagents: number; quality_reagents: number;
   mixing_engine: boolean; thermometer: boolean; converter: boolean; scales: boolean; evaporator: boolean; refrigerant: boolean;
+  /** Concentrate taken out of the reactor, counted from the game log: uncommon, epic, legendary. */
+  measured: [number, number, number];
 }
 export interface JailInputs { shipments: number; property: number; land: number; cars: number; fuses: number; cash: number; include_grow_room: boolean }
 /** Uncommon, epic, legendary. */
@@ -44,6 +46,9 @@ export interface Summary {
   grow: { rooms: RoomSummary[]; bushes: number; harvest_value: number; per_hour: number; bush_value: number };
   lab: {
     reagents: number; units: number; odds: [number, number, number]; expected: [number, number, number];
+    regular_odds: [number, number, number]; quality_odds: [number, number, number];
+    per_reagent: [number, number]; reagent_raw: [number, number];
+    measured: [number, number, number]; measured_odds: [number, number, number] | null; measured_crystal: number | null;
     concentrate_value: number; crystal_value: number; powder_units: number; powder_value: number;
     reactor_secs_per_reagent: number; reactor_secs: number; freezer_slots: number; freezer_loads: number;
     freezer_secs_per_load: number; freezer_secs: number; batch_secs: number; per_hour: number;

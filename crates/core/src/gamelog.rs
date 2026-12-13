@@ -34,8 +34,9 @@ pub enum GameEvent {
     /// was used. The Lab Table shares the provider but is not a timed station.
     WorkbenchUsed,
     /// A finished product was touched in a reactor slot (`cargo_soft_crystal_N_name via
-    /// CargoProductionWorkbenchSlotTargetProvider`): the player is collecting.
-    ReactorSlotUsed,
+    /// CargoProductionWorkbenchSlotTargetProvider`): the player is collecting. Carries the
+    /// rarity N (1 uncommon, 2 epic, 3 legendary) when the name gives it.
+    ReactorSlotUsed(Option<u8>),
     /// Cargo in a Cargo Workbench slot was touched (`cargo_carparts_name via
     /// CargoOpenWorkbenchSlotTargetProvider`). Lab Table slots hold `cargo_hard_crystal_N_name`
     /// and do not count.
@@ -72,10 +73,16 @@ pub fn parse_line(line: &str) -> Option<GameEvent> {
         (t, "CargoChargeWorkbenchTargetProvider") if t.starts_with("cargo_charge_workbench_lab_freezer_") => Some(GameEvent::FreezerUsed),
         (t, "CargoProductionWorkbenchTargetProvider") if t.starts_with("table_cargo_production_workbench_") => Some(GameEvent::ReactorUsed),
         (t, "CargoOpenWorkbenchTargetProvider") if t.contains("cargo_open_workbench_") && !t.contains("lab_table") => Some(GameEvent::WorkbenchUsed),
-        (_, "CargoProductionWorkbenchSlotTargetProvider") => Some(GameEvent::ReactorSlotUsed),
+        (t, "CargoProductionWorkbenchSlotTargetProvider") => Some(GameEvent::ReactorSlotUsed(soft_crystal_rarity(t))),
         (t, "CargoOpenWorkbenchSlotTargetProvider") if !t.starts_with("cargo_hard_crystal_") => Some(GameEvent::WorkbenchSlotUsed),
         _ => None,
     }
+}
+
+/// The rarity in `cargo_soft_crystal_N_name`: 1 uncommon, 2 epic, 3 legendary.
+fn soft_crystal_rarity(target: &str) -> Option<u8> {
+    let n = target.strip_prefix("cargo_soft_crystal_")?.strip_suffix("_name")?.parse::<u8>().ok()?;
+    (1..=3).contains(&n).then_some(n)
 }
 
 /// Reads the time from a stamp line such as `[2026-12-10 16:58:52.967] [5798410]`, which
@@ -211,7 +218,9 @@ mod tests {
         assert_eq!(p("[Info] Use target: cargo_charge_workbench_lab_freezer_2_name via CargoChargeWorkbenchTargetProvider"), Some(GameEvent::FreezerUsed));
         assert_eq!(p("[Info] Use target: table_cargo_production_workbench_3_name via CargoProductionWorkbenchTargetProvider\r"), Some(GameEvent::ReactorUsed));
         // Taking a crystal out of a slot, the lab table and unrelated lines are not timer events.
-        assert_eq!(p("[Info] Use target: cargo_soft_crystal_1_name via CargoProductionWorkbenchSlotTargetProvider"), Some(GameEvent::ReactorSlotUsed));
+        assert_eq!(p("[Info] Use target: cargo_soft_crystal_1_name via CargoProductionWorkbenchSlotTargetProvider"), Some(GameEvent::ReactorSlotUsed(Some(1))));
+        assert_eq!(p("[Info] Use target: cargo_soft_crystal_3_name via CargoProductionWorkbenchSlotTargetProvider\r"), Some(GameEvent::ReactorSlotUsed(Some(3))));
+        assert_eq!(p("[Info] Use target: something_new via CargoProductionWorkbenchSlotTargetProvider"), Some(GameEvent::ReactorSlotUsed(None)));
         assert_eq!(p("[Info] Use target: cargo_hard_crystal_2_name via CargoOpenWorkbenchSlotTargetProvider"), None);
         assert_eq!(p("[Info] Use target: cargo_soft_crystal_1_name via CargoTargetProvider"), None);
         assert_eq!(p("[Info] Item taken in hands: rc556_m2"), Some(GameEvent::HandsFreed));

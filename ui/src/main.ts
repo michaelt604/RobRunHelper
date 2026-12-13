@@ -276,8 +276,34 @@ function pageLab(): string {
     <div class="outs">${out}</div>
     <div class="muted">Expected crystals from ${s.units} concentrate at ${s.odds.map((o) => `${Math.round(o)}%`).join(" / ")} odds.</div>
   </section>
+  ${labPerReagent()}
   ${labGear()}
-  <p class="muted">Times are community figures and add-on odds are estimates.</p>`;
+  <p class="muted">Times are community figures. Reagent and add-on odds are estimates until enough of your own results are counted.</p>`;
+}
+
+/// One regular against one quality reagent with the current reactor, and the player's own
+/// reactor results counted from the game log.
+function labPerReagent(): string {
+  const s = snap.summary.lab;
+  const pcts = (o: number[]) => o.map((x, i) => `<span class="${["c-uncommon", "c-epic", "c-legendary"][i]}">${Math.round(x)}%</span>`).join(" / ");
+  const row = (iconName: string, name: string, i: 0 | 1, odds: number[]) => `<div class="row">
+      ${art(iconName)}<div><b>${name}</b><div class="muted">${pcts(odds)}</div></div>
+      <div class="right"><div class="num gold">${money(s.per_reagent[i])}</div><div class="muted">raw ${money(s.reagent_raw[i])}</div></div>
+    </div>`;
+  const seen = s.measured[0] + s.measured[1] + s.measured[2];
+  const mine = s.measured_odds
+    ? `<div class="row">
+        ${art("crystal-3")}<div><b>Your reactor so far</b><div class="muted">${seen} concentrate: ${pcts(s.measured_odds)}</div></div>
+        <div class="right"><div class="num">${money(s.measured_crystal ?? 0)}</div><div class="muted">per crystal</div></div>
+      </div>
+      <button class="btn" data-a="lab-results-reset">Start a new count</button>`
+    : `<div class="muted">Your own results are counted here as you take concentrate out of the reactor.</div>`;
+  return `<section class="card foot per-reagent">
+    <h2>One reagent, cooked</h2>
+    ${row("reagent", "Regular reagent", 0, s.regular_odds)}
+    ${row("reagent-quality", "Quality reagent", 1, s.quality_odds)}
+    ${mine}
+  </section>`;
 }
 
 /// Reactor, freezer and lab table cards: tiers and upgrades. Also shown in quick setup.
@@ -669,6 +695,7 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
   "pot": (d) => editTable(d, (t) => { const j = Number(d.k); t.pots[j] = NEXT_BUSH[t.pots[j] ?? ""]; }),
   "reactor-tier": (d) => edit((s) => { s.lab.reactor_tier = Number(d.n); }),
   "freezer-tier": (d) => edit((s) => { s.lab.freezer_tier = Number(d.n); }),
+  "lab-results-reset": () => void call("lab_results_reset"),
   "lab-step": (d) => edit((s) => { const k = d.k as "regular_reagents" | "quality_reagents"; s.lab[k] = Math.max(0, Math.min(99, s.lab[k] + Number(d.n))); }),
   "lab-up": (d) => edit((s) => { const k = d.k as BoolKey<AppState["lab"]>; s.lab[k] = !s.lab[k]; }),
   "set": (d) => edit((s) => { const k = d.k as BoolKey<AppState["settings"]>; s.settings[k] = !s.settings[k]; }),

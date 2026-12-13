@@ -50,15 +50,26 @@ pub struct Balance {
     /// Lowest freezer tier that takes each upgrade: evaporator, refrigerant. Same ASSUMPTION
     /// (the evaporator is a tier II item, the refrigerant tier III).
     pub freezer_upgrade_min_tier: [u8; 2],
-    /// Base odds in percent for uncommon, epic, legendary output.
+    /// Odds in percent for uncommon, epic, legendary concentrate from one REGULAR reagent
+    /// (Reagent Canister, an uncommon item) in a reactor with no add-ons. Community guess
+    /// (robruncompanion.com), not measured.
     pub base_odds: [f64; 3],
-    /// Extra (epic, legendary) percentage points when every reagent is high quality. PLACEHOLDER.
-    pub quality_odds: [f64; 2],
-    /// Extra (epic, legendary) percentage points per add-on. PLACEHOLDERS: the game only
-    /// says "slightly", "noticeably" and "greatly" better.
-    pub mixing_engine_odds: [f64; 2],
-    pub thermometer_odds: [f64; 2],
-    pub converter_odds: [f64; 2],
+    /// What a Quality Reagent (an epic item) does to the odds: it multiplies the epic and
+    /// legendary weights of `base_odds`. Every guide only says quality reagents "give better
+    /// crystals"; nobody publishes numbers. ESTIMATE: 2.8x / 7x turns 70/25/5 into 40/40/20.
+    pub quality_weight: [f64; 2],
+    /// What each reactor add-on does: multiplies the (epic, legendary) weights, so odds can
+    /// never go negative or past 100. The game only says "slightly", "noticeably" and
+    /// "greatly" better. ESTIMATES, sized so that a tier III reactor with all three on turns
+    /// regular reagents into about 21/47/34: what Michael's Player.log showed on 2026-12-12
+    /// (38 concentrates taken out of his reactor: 8 uncommon, 18 epic, 13 legendary; which
+    /// reagents went in is not logged). The app counts the player's own results to check this.
+    pub mixing_engine_weight: [f64; 2],
+    pub thermometer_weight: [f64; 2],
+    pub converter_weight: [f64; 2],
+    /// Raw sale value of a regular and a quality reagent at the Smuggler (Notoriety 1,
+    /// several guides agree), to compare against cooking it.
+    pub reagent_value: [f64; 2],
     /// Value of one concentrate / one crystal, by rarity.
     pub concentrate_value: [f64; 3],
     pub crystal_value: [f64; 3],
@@ -111,10 +122,11 @@ impl Default for Balance {
             reactor_addon_min_tier: [1, 2, 3],
             freezer_upgrade_min_tier: [2, 3],
             base_odds: [70.0, 25.0, 5.0],
-            quality_odds: [10.0, 5.0],
-            mixing_engine_odds: [2.0, 1.0],
-            thermometer_odds: [5.0, 2.0],
-            converter_odds: [8.0, 4.0],
+            quality_weight: [2.8, 7.0],
+            mixing_engine_weight: [1.4, 1.8],
+            thermometer_weight: [1.9, 3.5],
+            converter_weight: [2.35, 3.6],
+            reagent_value: [20_000.0, 30_000.0],
             concentrate_value: [10_000.0, 15_000.0, 25_000.0],
             crystal_value: [30_000.0, 45_000.0, 75_000.0],
             powder_per_crystal: 10.0,

@@ -444,10 +444,17 @@ impl AppState {
             self.visit_room = None;
             return changed;
         }
+        // Count what comes out of the reactor, timers or not, so the Chem Lab page can show
+        // the player's real odds next to the estimate.
+        if let GameEvent::ReactorSlotUsed(Some(r)) = event {
+            let n = &mut self.lab.measured[(r.clamp(1, 3) - 1) as usize];
+            *n = n.saturating_add(1);
+            changed = true;
+        }
         if hands || !self.settings.auto_timers {
             return changed;
         }
-        let lab = matches!(event, GameEvent::ReactorUsed | GameEvent::FreezerUsed | GameEvent::ReactorSlotUsed);
+        let lab = matches!(event, GameEvent::ReactorUsed | GameEvent::FreezerUsed | GameEvent::ReactorSlotUsed(_));
         if lab && !self.settings.chem_lab_timers {
             return changed;
         }
@@ -467,7 +474,7 @@ impl AppState {
             GameEvent::FreezerUsed => self.pending_use = Some(PendingUse { id: TimerId::Freezer, at_ms: now_ms }),
             GameEvent::WorkbenchUsed => self.pending_use = Some(PendingUse { id: TimerId::Workbench, at_ms: now_ms }),
             // Touching what a finished station made means it is being emptied.
-            GameEvent::ReactorSlotUsed => changed |= self.clear_if_done(&TimerId::Reactor, now_ms),
+            GameEvent::ReactorSlotUsed(_) => changed |= self.clear_if_done(&TimerId::Reactor, now_ms),
             GameEvent::WorkbenchSlotUsed => changed |= self.clear_if_done(&TimerId::Workbench, now_ms),
             GameEvent::TaxCollected if self.settings.tax_timer => changed |= self.settle_use(&TimerId::Tax, now_ms, UseKind::Unknown, b),
             GameEvent::TaxCollected => {}
@@ -664,7 +671,7 @@ mod tests {
         assert!(s.on_game_event(HandsTaken, 101 * MIN, &b), "late line: the use counts as a plain use");
         assert!(matches!(s.timers.status(&TimerId::Reactor, 101 * MIN), TimerStatus::Running { .. }));
         // Collecting concentrate from a finished reactor clears it.
-        assert!(s.on_game_event(ReactorSlotUsed, 400 * MIN, &b));
+        assert!(s.on_game_event(ReactorSlotUsed(Some(2)), 400 * MIN, &b));
         assert_eq!(s.timers.status(&TimerId::Reactor, 400 * MIN), TimerStatus::Idle);
     }
 
