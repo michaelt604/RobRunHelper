@@ -8,7 +8,7 @@
 use crate::gamewin::{capture, GameView, GameWindow};
 use crate::{log, wall_ms, AppCtx};
 use rob_run_core::grid::Rect;
-use rob_run_core::roulette::AutoRead;
+use rob_run_core::roulette::{AutoRead, RouletteInputs};
 use rob_run_core::roulette_watch::*;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -91,6 +91,42 @@ fn mark(app: &AppHandle, outcome: Option<Outcome>, spin: Option<Spin>) {
         }
         let sum = st.roulette.summary();
         let now = &sum.ladder[sum.step as usize];
+        if st.roulette.strategy == rob_run_core::roulette::Strategy::TwentyFourEight {
+            use std::cmp::Ordering::*;
+            let stake = now.stake;
+            // The number decides; without it, a payout about the stake is a dozen (push).
+            let result = match (spin.and_then(|sp| sp.number), outcome) {
+                (Some(n), Some(_)) => Some(RouletteInputs::result_24_8(n)),
+                (_, Some(Outcome::Won { amount })) if amount.abs_diff(stake) <= stake / 10 => Some(Equal),
+                (_, Some(Outcome::Won { .. })) => Some(Greater),
+                (_, Some(Outcome::Lost)) => Some(Less),
+                (_, None) => None,
+            };
+            let won = match result {
+                Some(Greater) => {
+                    st.roulette.won();
+                    Some(Some(now.up_if_won as u64))
+                }
+                Some(Equal) => {
+                    st.roulette.push();
+                    Some(Some(0))
+                }
+                Some(Less) => {
+                    st.roulette.lost();
+                    Some(None)
+                }
+                None => None,
+            };
+            if let Some(won) = won {
+                st.roulette.last_read = Some(AutoRead { won, at_ms: wall_ms() });
+            }
+            drop(st);
+            log::line(&format!("roulette: 24+8 {result:?} from {outcome:?}, spin {spin:?}"));
+            ctx.save();
+            ctx.refresh_hud();
+            let _ = app.emit("changed", ());
+            return;
+        }
         let (on, side) = (now.on, now.side);
         let by_spin = spin.and_then(|sp| spin_wins(sp, on));
         let zero_hit = spin.is_some_and(|sp| sp.colour == Colour::Green)

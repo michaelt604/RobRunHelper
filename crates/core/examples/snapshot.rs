@@ -35,6 +35,10 @@ fn main() {
         state.roulette.strategy = rob_run_core::roulette::Strategy::Streak;
         state.roulette.base = 25_000;
     }
+    if std::env::var("ROULETTE_24").is_ok() {
+        state.roulette.strategy = rob_run_core::roulette::Strategy::TwentyFourEight;
+        state.roulette.base = 10_000;
+    }
     if let Ok(t) = std::env::var("ROULETTE_TARGET") {
         state.roulette.target = serde_json::from_value(serde_json::json!(t)).unwrap();
     }

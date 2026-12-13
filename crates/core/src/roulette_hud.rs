@@ -83,14 +83,24 @@ pub fn panel(state: &AppState) -> Option<Panel> {
     let s = r.summary();
     let step = s.ladder.get(s.step as usize)?;
     let name = target_name(step.on);
-    let bet = if step.placement.on_target {
+    let twenty_four = r.strategy == crate::roulette::Strategy::TwentyFourEight;
+    let bet = if twenty_four {
+        format!("{} on 24 + 8", money(step.stake))
+    } else if step.placement.on_target {
         format!("{} {name}", money(step.stake))
     } else {
         format!("{} {name} · {} spots", money(step.stake), step.placement.spots.len())
     };
 
     let chips = s.chips.iter().map(|(v, n)| format!("{n} × {}", money(*v).trim_start_matches('$'))).collect::<Vec<_>>().join("  ");
-    let mut chips = if step.placement.on_target { chips } else { format!("each spot: {chips}") };
+    let mut chips = if twenty_four {
+        let m = step.stake / 30;
+        format!("{} on 1st & 3rd 12, {} on 13-22", money(10 * m), money(m))
+    } else if step.placement.on_target {
+        chips
+    } else {
+        format!("each spot: {chips}")
+    };
     if step.side > 0 {
         chips = format!("+ {} on 0 · {chips}", money(step.side));
     }

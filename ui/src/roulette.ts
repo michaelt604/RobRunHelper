@@ -67,22 +67,23 @@ function watching(snap: Snapshot): string {
 export function pageRoulette(snap: Snapshot, p: Parts): string {
   const r = snap.summary.roulette, s = snap.state.roulette;
   const streak = s.strategy === "streak";
+  const tf = s.strategy === "24+8";
   const now = r.ladder[r.step];
   const colour = targetName(now.on);
   const last = r.step + 1 >= r.depth;
   const signed = (x: number) => (x < 0 ? "−" : "+") + short(Math.abs(x));
   const ladder = r.ladder.map((x: RouletteStep, i: number) => `<div class="lrow ${i === r.step ? "now" : ""} ${x.affordable ? "" : "off"}">
       <span class="num">${i + 1}</span><span class="num grow">${money(x.stake)}</span>
-      <span class="muted">${x.placement.on_target ? targetName(x.on) : `${targetName(x.on)} · ${x.placement.spots.length} spots`}${x.side ? ` + ${short(x.side)} on 0` : ""}</span>
+      <span class="muted">${tf ? `${2 ** i}× layout · win ${short(x.up_if_won)}` : `${x.placement.on_target ? targetName(x.on) : `${targetName(x.on)} · ${x.placement.spots.length} spots`}${x.side ? ` + ${short(x.side)} on 0` : ""}`}</span>
       <span class="muted right">${streak ? `lose: ${signed(x.net_if_lost)}` : x.affordable ? `down ${short(x.down_if_lost)} if lost` : "over your chips"}</span></div>`).join("");
   const odds = r.bust_chance > 0 ? Math.round(1 / r.bust_chance) : 0;
   return `<div class="split">
     <div class="main">
       <section class="card">
         <div class="row"><span class="muted">Bet ${r.step + 1} of ${r.depth}${last ? " · last step" : ""}</span>
-          <span class="muted">${streak ? (last ? `A win banks ${money(now.up_if_won)}` : `A win: ${signed(now.up_if_won)} so far`) : `A win ends the round up ${money(now.up_if_won)}`}</span></div>
+          <span class="muted">${tf ? `Inside hit: +${short(now.up_if_won)} · dozen: push` : streak ? (last ? `A win banks ${money(now.up_if_won)}` : `A win: ${signed(now.up_if_won)} so far`) : `A win ends the round up ${money(now.up_if_won)}`}</span></div>
         <div class="num big gold">${money(now.stake)}</div>
-        <div class="hd rhow">${how(now.placement, colour)}${now.side ? `, plus ${money(now.side)} on 0` : ""}</div>
+        <div class="hd rhow">${tf ? `${money(now.stake / 3)} on the 1st 12 and on the 3rd 12, ${money(now.stake / 30)} on each of 13 to 22` : how(now.placement, colour)}${now.side ? `, plus ${money(now.side)} on 0` : ""}</div>
         <div class="rchips"><span class="muted">${now.placement.on_target ? "Chips" : `Chips for each ${KIND[Math.min(...now.placement.spots.map((x) => x.numbers.length))]}`}</span>
           ${r.chips.map(([v, n]) => p.icon(`chip-${v}`) ? `<span class="rchipi">${p.icon(`chip-${v}`)}<b>× ${n}</b></span>` : `<span class="rchip c${v}">${n} × ${short(v)}</span>`).join("")}</div>
         ${now.placement.on_target ? "" : tableMap(now.placement)}
@@ -91,24 +92,32 @@ export function pageRoulette(snap: Snapshot, p: Parts): string {
             <button class="btn primary rbig" data-a="roulette" data-k="won">Won</button>
             <button class="btn danger rbig" data-a="roulette" data-k="lost">Lost</button>
             ${now.side ? `<button class="btn rbig" data-a="roulette" data-k="zero">0 hit</button>` : ""}
+            ${tf ? `<button class="btn rbig" data-a="roulette" data-k="push">Push</button>` : ""}
           </span>
           <button class="btn" data-a="roulette" data-k="undo" ${s.undo.length ? "" : "disabled"}>Undo</button>
         </div>
         ${watching(snap)}
-        <div class="muted">${streak ? `A loss here leaves the streak at ${signed(now.net_if_lost)}${now.side ? `, a 0 at ${signed(now.net_if_zero)}` : ""}, and starts over.`
+        <div class="muted">${tf ? `Loses on 0, 23 or 24 (1 spin in 12). A loss doubles the layout until the session is back where it was${r.step ? "" : ""}; losing step ${r.depth} costs ${money(r.bust_cost)} in all.`
+          : streak ? `A loss here leaves the streak at ${signed(now.net_if_lost)}${now.side ? `, a 0 at ${signed(now.net_if_zero)}` : ""}, and starts over.`
           : last ? `If this loses the round is over: ${money(r.bust_cost)} lost, back to ${money(r.base)}.`
           : `Chance this round loses every step left: 1 in ${odds.toLocaleString("en-US")}, costing ${money(r.bust_cost)}.`}</div>
       </section>
       <section class="card"><h2>Ladder</h2><div class="ladder">${ladder}</div>
-        <div class="muted">${streak ? `Each win moves up a step; a loss or a 0 starts over, and winning step ${r.depth} banks the streak. Bets over ${short(r.spot_cap)} are spread over the numbers, which pays the same.` : `Bets over ${short(r.spot_cap)} are spread over the numbers of ${colour}, an equal share on each. Any of them hitting pays the same as ${colour} would, at the same odds.`}</div>
+        <div class="muted">${tf ? `Win = one of 13-22 (6 units). Dozens 1-12 or 25-36 hand the stake back. Dozen bets over ${short(r.spot_cap)} are spread over six lines, which pays the same.` : streak ? `Each win moves up a step; a loss or a 0 starts over, and winning step ${r.depth} banks the streak. Bets over ${short(r.spot_cap)} are spread over the numbers, which pays the same.` : `Bets over ${short(r.spot_cap)} are spread over the numbers of ${colour}, an equal share on each. Any of them hitting pays the same as ${colour} would, at the same odds.`}</div>
       </section>
     </div>
     <div class="side stack">
       <section class="card">
         <h2>Setup</h2>
         <div class="row"><span>Strategy</span><span class="wrap">
-          ${p.tog("Win it back", !streak, "roulette-strategy", 'data-k="recovery"')}${p.tog("Win streak", streak, "roulette-strategy", 'data-k="streak"')}</span></div>
-        ${streak ? `<label class="row field"><span>Unit (first bet)</span>
+          ${p.tog("Win it back", !streak && !tf, "roulette-strategy", 'data-k="recovery"')}${p.tog("Win streak", streak, "roulette-strategy", 'data-k="streak"')}${p.tog("24 + 8", tf, "roulette-strategy", 'data-k="24+8"')}</span></div>
+        ${tf ? `<label class="row field"><span>Unit</span>
+          <input class="money" value="${short(s.base)}" data-c="roulette-base" aria-label="24 + 8 unit"></label>
+          <label class="row field"><span>Money to work with</span>
+          <input class="money" value="${s.bankroll ? short(s.bankroll) : ""}" placeholder="e.g. 10m" data-c="roulette-bankroll" aria-label="Money you are working with"></label>
+          ${p.stat("Layout at one unit", money(r.ladder[0].stake))}
+          ${p.stat("Doublings your money covers", `${r.depth - 1}`)}
+        ` : streak ? `<label class="row field"><span>Unit (first bet)</span>
           <input class="money" value="${short(s.base)}" data-c="roulette-base" aria-label="Streak unit"></label>
           ${s.base > r.base ? `<div class="muted">Held at ${money(r.base)} so the biggest bet on 0 (9 units) fits the ${short(r.spot_cap)} cap.</div>` : ""}
           <div class="row"><span>Even money on</span><span class="wrap">

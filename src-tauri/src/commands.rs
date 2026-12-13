@@ -207,6 +207,7 @@ pub fn roulette(app: AppHandle, ctx: State<AppCtx>, action: String) -> Result<Sn
             "won" => r.won(),
             "lost" => r.lost(),
             "zero" => r.zero(),
+            "push" => r.push(),
             "undo" => r.undo(),
             "new" => r.new_session(),
             _ => return Err(format!("unknown roulette action: {action}")),
