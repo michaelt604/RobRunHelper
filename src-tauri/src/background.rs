@@ -86,6 +86,13 @@ fn spawn_menu_hint(app: AppHandle, path: PathBuf) {
             if lines.iter().any(|l| l.contains("Use target: ")) {
                 ctx.overlay.expect_menu();
             }
+            for l in &lines {
+                if l.contains("RouletteTargetProvider") {
+                    ctx.roulette_used.store(true, Ordering::Relaxed);
+                } else if l.contains("Init role:") {
+                    ctx.roulette_used.store(false, Ordering::Relaxed);
+                }
+            }
         }
     });
 }

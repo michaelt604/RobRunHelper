@@ -109,6 +109,7 @@ const STEPS: Step[] = [
       ${p.sw("Session recap when the game closes", st.session_recap, "set", "session_recap")}
       ${p.sw("Raid page (decoder calculator)", st.raid_page, "set", "raid_page")}
       ${p.sw("Roulette page (betting helper)", st.roulette_page, "set", "roulette_page")}
+      ${p.sw("Roulette: read wins and losses off the screen", st.roulette_auto, "set", "roulette_auto")}
       ${p.sw(`${p.key("Alt")}+${p.key("F")} hides boxes, ${p.key("Alt")}+${p.key("G")} hides timers`, st.hotkeys, "set", "hotkeys")}`;
     },
   },

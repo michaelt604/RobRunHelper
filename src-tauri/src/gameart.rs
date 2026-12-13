@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// Bumped when what is built here changes, so older caches are rebuilt.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Counts finished builds, so the overlay knows to load the new thumbnails.
@@ -202,6 +202,10 @@ fn build(bundles: &Path, dir: &Path) -> Result<(), String> {
         if let Some(icon) = found.get(*name) {
             write(&dir.join(format!("{file}.png")), &png(&icons::fit(icon, 64))?)?;
         }
+    }
+    // The roulette pill shows the $25k chip.
+    if let Some(icon) = found.get(CHIP_ICONS[2].1) {
+        write(&dir.join("roulette.png"), &png(&icons::fit(icon, 64))?)?;
     }
     for (file, name) in PAGE_ICONS.iter().chain(&RAID_ICONS).chain(&CHIP_ICONS) {
         if let Some(icon) = found.get(*name) {

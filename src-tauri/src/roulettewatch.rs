@@ -1,0 +1,147 @@
+//! Watches the roulette table and marks each round won or lost on the Roulette page by
+//! itself (see `rob_run_core::roulette_watch` for what is read and why). Only runs while
+//! the game is in front and the log says the table was used since the last map load.
+//! Once a second it checks a thin strip at the bottom for the chip tray's lime slot; text
+//! is only recognised in the tray while bets are open and in the winners panel while the
+//! tray is hidden. Nothing leaves the PC.
+
+use crate::gamewin::{capture, GameView, GameWindow};
+use crate::{log, wall_ms, AppCtx};
+use rob_run_core::grid::Rect;
+use rob_run_core::roulette::AutoRead;
+use rob_run_core::roulette_watch::*;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+pub fn spawn(app: AppHandle) {
+    let _ = std::thread::Builder::new().name("roulette".into()).spawn(move || run(app));
+}
+
+fn tray_rect(v: &GameView) -> Rect {
+    let h = f64::from(v.client.h);
+    let cx = f64::from(v.client.x) + f64::from(v.client.w) / 2.0;
+    let x0 = (cx + TRAY_LEFT * h) as i32;
+    let x1 = (cx + TRAY_RIGHT * h) as i32;
+    let y0 = v.client.y + (TRAY_TOP * h) as i32;
+    let y1 = v.client.y + (TRAY_BOTTOM * h) as i32;
+    Rect { x: x0.max(v.client.x), y: y0, w: (x1 - x0).max(1), h: (y1 - y0).max(1) }
+}
+
+fn winners_rect(v: &GameView) -> Rect {
+    let (w, h) = (f64::from(v.client.w), f64::from(v.client.h));
+    let x0 = (WINNERS_LEFT * w) as i32;
+    let y0 = (WINNERS_TOP * h) as i32;
+    Rect { x: v.client.x + x0, y: v.client.y + y0, w: ((WINNERS_RIGHT * w) as i32 - x0).max(1), h: ((WINNERS_BOTTOM * h) as i32 - y0).max(1) }
+}
+
+/// Whether the screen reader should look at all right now.
+fn wanted(app: &AppHandle) -> bool {
+    let ctx = app.state::<AppCtx>();
+    let s = ctx.state.lock().unwrap().settings.clone();
+    s.roulette_page && s.roulette_auto && ctx.game_running.load(Ordering::Relaxed)
+}
+
+fn set_at_table(app: &AppHandle, at: bool) {
+    let ctx = app.state::<AppCtx>();
+    let changed = {
+        let mut st = ctx.state.lock().unwrap();
+        let changed = st.roulette.at_table != at;
+        st.roulette.at_table = at;
+        changed
+    };
+    if changed {
+        ctx.refresh_hud();
+        let _ = app.emit("changed", ());
+    }
+}
+
+fn mark(app: &AppHandle, outcome: Outcome) {
+    let ctx = app.state::<AppCtx>();
+    {
+        let mut st = ctx.state.lock().unwrap();
+        let won = match outcome {
+            Outcome::Won { amount } => {
+                st.roulette.won();
+                Some(amount)
+            }
+            Outcome::Lost => {
+                st.roulette.lost();
+                None
+            }
+        };
+        st.roulette.last_read = Some(AutoRead { won, at_ms: wall_ms() });
+    }
+    log::line(&format!("roulette: marked {outcome:?}"));
+    ctx.save();
+    ctx.refresh_hud();
+    let _ = app.emit("changed", ());
+}
+
+#[cfg(windows)]
+fn run(app: AppHandle) {
+    use crate::bagreader::recognise;
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+    unsafe {
+        let _ = RoInitialize(RO_INIT_MULTITHREADED);
+    }
+    let Ok(engine) = OcrEngine::TryCreateFromUserProfileLanguages() else {
+        log::line("roulette: no text recogniser in Windows, results are not read");
+        return;
+    };
+    let mut window = GameWindow::default();
+    let mut watcher = Watcher::default();
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let used = app.state::<AppCtx>().roulette_used.load(Ordering::Relaxed);
+        if !wanted(&app) || (!used && !watcher.at_table()) {
+            if watcher.at_table() {
+                watcher = Watcher::default();
+                set_at_table(&app, false);
+            }
+            continue;
+        }
+        let now = wall_ms();
+        let Some(view) = window.view(now).filter(|v| v.focused) else { continue };
+        let area = tray_rect(&view);
+        let Some(strip) = capture(area) else { continue };
+        let mut look = Look { tray: tray_showing(&strip), ..Look::default() };
+        if look.tray {
+            let (big, w2, h2) = tray_for_reading(&strip, area.w as usize, area.h as usize);
+            if let Ok(words) = recognise(&engine, &big, w2 as i32, h2 as i32) {
+                // Back to the strip's own pixels.
+                let words: Vec<_> = words
+                    .into_iter()
+                    .map(|mut w| {
+                        w.x /= 2.0;
+                        w.y /= 2.0;
+                        w.w /= 2.0;
+                        w.h /= 2.0;
+                        w
+                    })
+                    .collect();
+                look.chips = tray_counts(&words, area.w as f32, view.client.h as f32).map(|c| tray_value(&c));
+            }
+        } else if watcher.at_table() {
+            let r = winners_rect(&view);
+            if let Some(px) = capture(r) {
+                if let Ok(words) = recognise(&engine, &px, r.w, r.h) {
+                    look.winners = winners(&lines(&words));
+                }
+            }
+        }
+        let outcome = watcher.feed(&look, now);
+        set_at_table(&app, watcher.at_table());
+        if let Some(o) = outcome {
+            mark(&app, o);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn run(app: AppHandle) {
+    let _ = (wanted(&app), tray_rect, winners_rect, capture, GameWindow::default());
+    set_at_table(&app, false);
+    let _ = mark as fn(&AppHandle, Outcome);
+}

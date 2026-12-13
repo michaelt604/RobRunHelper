@@ -6,7 +6,7 @@
 //! different places, change at different moments and can be switched off apart.
 //!
 //! Each timer's icon is read from the player's own game install (see `gameart`). A PNG
-//! named `icons/<grow|reactor|freezer|workbench|tax>.png` in the app's config folder
+//! named `icons/<grow|reactor|freezer|workbench|tax|roulette>.png` in the app's config folder
 //! replaces it; without either a plain coloured marker is drawn.
 
 use rob_run_core::pills::{Icon, Icons, Pill, PillKind};

@@ -28,13 +28,13 @@ export interface Settings {
   start_mode: "game" | "windows" | "manual"; overlay_enabled: boolean; highlight: RarityFilter; box_style: "outline" | "corners"; box_thickness: number;
   auto_timers: boolean; notify_on_finish: boolean; sound_on_finish: boolean; hotkeys: boolean; auto_update: boolean;
   run_log: boolean; run_value: boolean; session_recap: boolean; hotkey_peek: boolean; peek_key: PeekKey;
-  timer_pills: boolean; pill_size: "small" | "normal" | "large"; chem_lab_timers: boolean; tax_timer: boolean; raid_page: boolean; roulette_page: boolean;
+  timer_pills: boolean; pill_size: "small" | "normal" | "large"; chem_lab_timers: boolean; tax_timer: boolean; raid_page: boolean; roulette_page: boolean; roulette_auto: boolean;
   hidden_tiers: Tier[]; hidden_sets: number[];
 }
 export type PeekKey = "left_alt" | "right_alt" | "caps_lock" | "grave" | "f2" | "f3" | "f4" | "mouse4" | "mouse5";
 export interface RunningTimer { started_ms: number; ends_ms: number; auto: boolean; notified: boolean }
 export type RouletteTarget = "red" | "black" | "dozen1" | "dozen2" | "dozen3";
-export interface RouletteInputs { base: number; auto_base: boolean; risk: "safer" | "normal" | "bolder"; target: RouletteTarget; bankroll: number; step: number; profit: number; spins: number; wins: number; busts: number; undo: unknown[] }
+export interface RouletteInputs { base: number; auto_base: boolean; risk: "safer" | "normal" | "bolder"; target: RouletteTarget; bankroll: number; step: number; profit: number; spins: number; wins: number; busts: number; undo: unknown[]; at_table: boolean; last_read: { won: number | null; at_ms: number } | null }
 /** One stack: the numbers it covers and what goes on it. */
 export interface Spot { numbers: number[]; amount: number }
 export interface Placement { on_target: boolean; spots: Spot[] }

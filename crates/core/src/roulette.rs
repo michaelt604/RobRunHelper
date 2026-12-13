@@ -159,6 +159,22 @@ pub struct RouletteInputs {
     /// Rounds that lost every step of the ladder.
     pub busts: u32,
     pub undo: Vec<Mark>,
+    /// Set while the screen reader sees the player at the table. Sent to the window, never
+    /// read back from disk.
+    #[serde(skip_deserializing)]
+    pub at_table: bool,
+    /// The last result the screen reader marked by itself: the payout it read, or `None`
+    /// for a loss. Not read back from disk.
+    #[serde(skip_deserializing)]
+    pub last_read: Option<AutoRead>,
+}
+
+/// One result the screen reader marked.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AutoRead {
+    /// Payout shown next to "You" in the winners list; `None` for a lost round.
+    pub won: Option<u64>,
+    pub at_ms: u64,
 }
 
 impl Default for RouletteInputs {
@@ -175,6 +191,8 @@ impl Default for RouletteInputs {
             wins: 0,
             busts: 0,
             undo: Vec::new(),
+            at_table: false,
+            last_read: None,
         }
     }
 }
@@ -432,7 +450,7 @@ impl RouletteInputs {
 
     /// Clears the session totals and goes back to the first bet; setup stays.
     pub fn new_session(&mut self) {
-        *self = Self { base: self.base, auto_base: self.auto_base, risk: self.risk, target: self.target, bankroll: self.bankroll, ..Self::default() };
+        *self = Self { base: self.base, auto_base: self.auto_base, risk: self.risk, target: self.target, bankroll: self.bankroll, at_table: self.at_table, ..Self::default() };
     }
 }
 

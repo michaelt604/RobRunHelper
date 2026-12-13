@@ -55,6 +55,15 @@ function tableMap(p: Placement): string {
   return `<div class="rtable" aria-label="Where the chips go">${cells}${chips}</div>`;
 }
 
+/** One line on what the screen reader is doing, when it is switched on. */
+function watching(snap: Snapshot): string {
+  const s = snap.state.roulette;
+  if (!snap.state.settings.roulette_auto) return "";
+  const read = s.last_read && snap.now_ms - s.last_read.at_ms < 10 * 60_000
+    ? ` Last round: ${s.last_read.won != null ? `won (${short(s.last_read.won)} paid)` : "lost"}, marked for you.` : "";
+  return `<div class="muted">${s.at_table ? "Watching the table: wins and losses are marked by themselves." : "Wins and losses are marked by themselves while you're at the table."}${read}</div>`;
+}
+
 export function pageRoulette(snap: Snapshot, p: Parts): string {
   const r = snap.summary.roulette, s = snap.state.roulette;
   const colour = targetName(s.target);
@@ -82,6 +91,7 @@ export function pageRoulette(snap: Snapshot, p: Parts): string {
           </span>
           <button class="btn" data-a="roulette" data-k="undo" ${s.undo.length ? "" : "disabled"}>Undo</button>
         </div>
+        ${watching(snap)}
         <div class="muted">${last ? `If this loses the round is over: ${money(r.bust_cost)} lost, back to ${money(r.base)}.`
           : `Chance this round loses every step left: 1 in ${odds.toLocaleString("en-US")}, costing ${money(r.bust_cost)}.`}</div>
       </section>

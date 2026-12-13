@@ -37,10 +37,12 @@ pub enum PillKind {
     Freezer,
     Workbench,
     Tax,
+    /// The next roulette bet, while the player is at the table.
+    Roulette,
 }
 
 impl PillKind {
-    pub const ALL: [PillKind; 5] = [PillKind::Grow, PillKind::Reactor, PillKind::Freezer, PillKind::Workbench, PillKind::Tax];
+    pub const ALL: [PillKind; 6] = [PillKind::Grow, PillKind::Reactor, PillKind::Freezer, PillKind::Workbench, PillKind::Tax, PillKind::Roulette];
 
     /// File name (without extension) of this kind's icon in the app's icon folder.
     pub fn icon_name(self) -> &'static str {
@@ -50,6 +52,7 @@ impl PillKind {
             PillKind::Freezer => "freezer",
             PillKind::Workbench => "workbench",
             PillKind::Tax => "tax",
+            PillKind::Roulette => "roulette",
         }
     }
 
@@ -61,6 +64,7 @@ impl PillKind {
             PillKind::Freezer => 0x5FB6E8,
             PillKind::Workbench => 0xB9B6A8,
             PillKind::Tax => 0xE3C84E,
+            PillKind::Roulette => 0xC5FB33,
         }
     }
 }
@@ -107,7 +111,49 @@ pub fn pills(state: &AppState, now_ms: u64) -> Vec<Pill> {
     }
     // Finished timers have the smallest end times, so one sort by end time does both jobs.
     out.sort_by_key(|(ends, _)| *ends);
-    out.into_iter().map(|(_, p)| p).take(MAX_PILLS).collect()
+    let mut shown: Vec<Pill> = roulette_pill(state).into_iter().collect();
+    shown.extend(out.into_iter().map(|(_, p)| p));
+    shown.truncate(MAX_PILLS);
+    shown
+}
+
+/// The next roulette bet, on top while the player is at the table: "$50k Red" and how far
+/// down the ladder it is ("3/8").
+fn roulette_pill(state: &AppState) -> Option<Pill> {
+    let r = &state.roulette;
+    if !state.settings.roulette_page || !r.at_table {
+        return None;
+    }
+    let s = r.summary();
+    let step = s.ladder.get(s.step as usize)?;
+    let target = match r.target {
+        crate::roulette::Target::Red => "Red",
+        crate::roulette::Target::Black => "Black",
+        crate::roulette::Target::Dozen1 => "1st 12",
+        crate::roulette::Target::Dozen2 => "2nd 12",
+        crate::roulette::Target::Dozen3 => "3rd 12",
+    };
+    let spread = if step.placement.on_target { String::new() } else { format!(" ({} spots)", step.placement.spots.len()) };
+    let depth = s.depth.max(1);
+    Some(Pill {
+        kind: PillKind::Roulette,
+        name: format!("{} {target}{spread}", money(step.stake)),
+        time: format!("{}/{depth}", s.step + 1),
+        progress: (s.step as f32 / depth as f32).clamp(0.0, 1.0),
+        done: false,
+    })
+}
+
+/// "$25k", "$1.2M".
+fn money(v: u64) -> String {
+    if v >= 1_000_000 {
+        let m = format!("{:.2}", v as f64 / 1e6);
+        format!("${}M", m.trim_end_matches('0').trim_end_matches('.'))
+    } else if v >= 1_000 {
+        format!("${}k", v / 1_000)
+    } else {
+        format!("${v}")
+    }
 }
 
 /// Countdown text, rounded up so a timer never reads 00:00 while still running.
@@ -137,6 +183,7 @@ pub struct Icons {
     pub freezer: Option<Icon>,
     pub workbench: Option<Icon>,
     pub tax: Option<Icon>,
+    pub roulette: Option<Icon>,
 }
 
 impl Icons {
@@ -147,6 +194,7 @@ impl Icons {
             PillKind::Freezer => self.freezer.as_ref(),
             PillKind::Workbench => self.workbench.as_ref(),
             PillKind::Tax => self.tax.as_ref(),
+            PillKind::Roulette => self.roulette.as_ref(),
         }
         .filter(|i| i.w > 0 && i.h > 0 && i.rgba.len() == (i.w * i.h * 4) as usize)
     }
@@ -158,6 +206,7 @@ impl Icons {
             PillKind::Freezer => &mut self.freezer,
             PillKind::Workbench => &mut self.workbench,
             PillKind::Tax => &mut self.tax,
+            PillKind::Roulette => &mut self.roulette,
         } = Some(icon);
     }
 }
@@ -379,6 +428,19 @@ mod tests {
         s.settings.tax_timer = false;
         assert!(pills(&s, MIN).iter().all(|p| p.kind != PillKind::Tax));
         assert!(render(&[], 2560, 1440, PillSize::Normal, &Icons::default()).is_none());
+    }
+
+    #[test]
+    fn roulette_pill_only_at_the_table() {
+        let mut s = sample();
+        assert!(pills(&s, MIN).iter().all(|p| p.kind != PillKind::Roulette));
+        s.roulette.at_table = true;
+        let first = pills(&s, MIN).remove(0);
+        assert_eq!((first.kind, first.name.as_str()), (PillKind::Roulette, "$25k Red"));
+        assert!(first.time.starts_with("1/"));
+        s.settings.roulette_page = false;
+        assert!(pills(&s, MIN).iter().all(|p| p.kind != PillKind::Roulette));
+        assert_eq!(money(1_250_000), "$1.25M");
     }
 
     #[test]

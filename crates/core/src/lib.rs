@@ -18,6 +18,7 @@ pub mod process;
 pub mod raid;
 pub mod rarity;
 pub mod roulette;
+pub mod roulette_watch;
 pub mod runs;
 pub mod state;
 pub mod stock;

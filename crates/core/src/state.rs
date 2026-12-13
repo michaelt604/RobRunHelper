@@ -67,6 +67,8 @@ pub struct Settings {
     pub raid_page: bool,
     /// Show the Roulette page (betting helper).
     pub roulette_page: bool,
+    /// Read roulette wins and losses off the screen and move the ladder on by itself.
+    pub roulette_auto: bool,
     /// Collection tiers the player has hidden: left out of the set summary and the peek,
     /// and their items get no box unless a set still shown needs them.
     pub hidden_tiers: Vec<crate::collections::Tier>,
@@ -132,6 +134,7 @@ impl Default for Settings {
             tax_timer: true,
             raid_page: true,
             roulette_page: true,
+            roulette_auto: true,
             hidden_tiers: vec![crate::collections::Tier::Basic, crate::collections::Tier::Additional],
             hidden_sets: Vec::new(),
         }

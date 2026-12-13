@@ -550,6 +550,7 @@ function pageSettings(): string {
       ${sw("Settlement tax timer", st.tax_timer, "set", "tax_timer")}
       ${sw("Raid page (decoder calculator)", st.raid_page, "set", "raid_page")}
       ${sw("Roulette page (betting helper)", st.roulette_page, "set", "roulette_page")}
+      ${sw("Roulette: read wins and losses off the screen", st.roulette_auto, "set", "roulette_auto")}
       ${sw(`${key("Alt")}+${key("F")} hides boxes, ${key("Alt")}+${key("G")} hides timers`, st.hotkeys, "set", "hotkeys")}
       ${hidden.map((h) => `<div class="muted">${h}</div>`).join("")}
     </section>
