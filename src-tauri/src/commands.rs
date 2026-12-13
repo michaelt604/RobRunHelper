@@ -212,6 +212,7 @@ pub fn roulette(app: AppHandle, ctx: State<AppCtx>, action: String) -> Result<Sn
         }
     }
     ctx.save();
+    ctx.refresh_hud();
     Ok(ctx.snapshot(&app))
 }
 

@@ -167,7 +167,24 @@ pub struct RouletteInputs {
     /// for a loss. Not read back from disk.
     #[serde(skip_deserializing)]
     pub last_read: Option<AutoRead>,
+    /// Winning numbers seen this session, oldest first.
+    pub spins_seen: Vec<crate::roulette_watch::Spin>,
+    /// Each bet marked this session, oldest first.
+    pub bets: Vec<BetRecord>,
 }
+
+/// One marked bet.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BetRecord {
+    pub stake: u64,
+    pub target: Target,
+    pub won: bool,
+    /// Session profit after this bet.
+    pub profit: i64,
+}
+
+/// History kept per session.
+const MAX_HISTORY: usize = 100;
 
 /// One result the screen reader marked.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -193,6 +210,8 @@ impl Default for RouletteInputs {
             undo: Vec::new(),
             at_table: false,
             last_read: None,
+            spins_seen: Vec::new(),
+            bets: Vec::new(),
         }
     }
 }
@@ -418,18 +437,22 @@ impl RouletteInputs {
     pub fn won(&mut self) {
         let s = self.summary();
         self.mark();
-        self.profit += (s.ladder[s.step as usize].stake * (self.target.returns() - 1)) as i64;
+        let stake = s.ladder[s.step as usize].stake;
+        self.profit += (stake * (self.target.returns() - 1)) as i64;
         self.spins += 1;
         self.wins += 1;
         self.step = 0;
+        self.record(stake, true);
     }
 
     /// The bet lost: raise, or start over when that was the last step.
     pub fn lost(&mut self) {
         let s = self.summary();
         self.mark();
-        self.profit -= s.ladder[s.step as usize].stake as i64;
+        let stake = s.ladder[s.step as usize].stake;
+        self.profit -= stake as i64;
         self.spins += 1;
+        self.record(stake, false);
         if s.step + 1 >= s.depth {
             self.busts += 1;
             self.step = 0;
@@ -438,8 +461,24 @@ impl RouletteInputs {
         }
     }
 
+    fn record(&mut self, stake: u64, won: bool) {
+        self.bets.push(BetRecord { stake, target: self.target, won, profit: self.profit });
+        if self.bets.len() > MAX_HISTORY {
+            self.bets.remove(0);
+        }
+    }
+
+    /// A winning number seen on screen.
+    pub fn spun(&mut self, spin: crate::roulette_watch::Spin) {
+        self.spins_seen.push(spin);
+        if self.spins_seen.len() > MAX_HISTORY {
+            self.spins_seen.remove(0);
+        }
+    }
+
     pub fn undo(&mut self) {
         if let Some(m) = self.undo.pop() {
+            self.bets.pop();
             self.step = m.step;
             self.profit = m.profit;
             self.spins = m.spins;
@@ -450,7 +489,15 @@ impl RouletteInputs {
 
     /// Clears the session totals and goes back to the first bet; setup stays.
     pub fn new_session(&mut self) {
-        *self = Self { base: self.base, auto_base: self.auto_base, risk: self.risk, target: self.target, bankroll: self.bankroll, at_table: self.at_table, ..Self::default() };
+        *self = Self {
+            base: self.base,
+            auto_base: self.auto_base,
+            risk: self.risk,
+            target: self.target,
+            bankroll: self.bankroll,
+            at_table: self.at_table,
+            ..Self::default()
+        };
     }
 }
 

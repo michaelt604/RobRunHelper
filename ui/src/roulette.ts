@@ -124,6 +124,12 @@ export function pageRoulette(snap: Snapshot, p: Parts): string {
         ${p.stat("Rounds won", s.wins.toLocaleString("en-US"))}
         ${p.stat("Rounds lost", s.busts.toLocaleString("en-US"), s.busts ? "warn" : "")}
         ${p.stat("Spins", s.spins.toLocaleString("en-US"))}
+        ${s.spins_seen.length ? `<div class="rspins">${s.spins_seen.slice(-12).reverse().map((x) => `<span class="rspin ${x.colour}">${x.number ?? "·"}</span>`).join("")}</div>` : ""}
+        ${s.bets.length ? `<div class="ladder">${s.bets.slice(-8).reverse().map((b, i, all) => {
+          const prev = i + 1 < all.length ? all[i + 1].profit : (s.bets.length > all.length ? s.bets[s.bets.length - all.length - 1].profit : 0);
+          const net = b.profit - prev;
+          return `<div class="lrow"><span class="num grow">${money(b.stake)}</span><span class="muted">${targetName(b.target)}</span><span class="num right ${b.won ? "gold" : "warn"}">${net >= 0 ? "+" : "−"}${money(Math.abs(net))}</span></div>`;
+        }).join("")}</div>` : ""}
         <button class="btn" data-a="roulette" data-k="new">New session</button>
       </section>
       <div class="muted">Raising after a loss doesn't change the odds: the house keeps 2.7% of everything bet. Table cap and payouts are from a community guide.</div>

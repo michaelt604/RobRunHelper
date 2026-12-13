@@ -168,12 +168,14 @@ impl AppCtx {
 
     /// Brings the on-screen timers up to date with the timers and settings.
     pub fn refresh_hud(&self) {
-        let (pills, size) = {
+        let (pills, panel, size) = {
             let state = self.state.lock().unwrap();
-            let pills = if self.pills_hidden.load(Ordering::Relaxed) { Vec::new() } else { rob_run_core::pills::pills(&state, wall_ms()) };
-            (pills, state.settings.pill_size)
+            let hidden = self.pills_hidden.load(Ordering::Relaxed);
+            let panel = if hidden { None } else { rob_run_core::roulette_hud::panel(&state) };
+            let pills = if hidden || panel.is_some() { Vec::new() } else { rob_run_core::pills::pills(&state, wall_ms()) };
+            (pills, panel, state.settings.pill_size)
         };
-        self.hud.set_pills(pills, size);
+        self.hud.set_pills(pills, panel, size);
     }
 
     pub fn save(&self) {

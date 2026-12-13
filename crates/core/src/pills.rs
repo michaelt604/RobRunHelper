@@ -22,11 +22,11 @@ fn font() -> &'static Font {
     FONT.get_or_init(|| Font::from_bytes(FONT_BYTES, FontSettings::default()).expect("bundled font is valid"))
 }
 
-const TEXT: u32 = 0xECEBE6;
-const GOLD: u32 = 0xF2B72E;
+pub(crate) const TEXT: u32 = 0xECEBE6;
+pub(crate) const GOLD: u32 = 0xF2B72E;
 /// Background: near-black at 50%, so the game stays visible behind it.
-const BG: u32 = 0x0C0D0C;
-const BG_ALPHA: f32 = 0.5;
+pub(crate) const BG: u32 = 0x0C0D0C;
+pub(crate) const BG_ALPHA: f32 = 0.5;
 /// At most this many pills are drawn, soonest first.
 pub const MAX_PILLS: usize = 10;
 
@@ -87,8 +87,7 @@ pub fn pills(state: &AppState, now_ms: u64) -> Vec<Pill> {
     if !state.settings.timer_pills {
         return Vec::new();
     }
-    let mut ids: Vec<(TimerId, PillKind, String)> =
-        state.grow_rooms.iter().map(|r| (TimerId::Grow(r.id), PillKind::Grow, r.name.clone())).collect();
+    let mut ids: Vec<(TimerId, PillKind, String)> = state.grow_rooms.iter().map(|r| (TimerId::Grow(r.id), PillKind::Grow, r.name.clone())).collect();
     ids.push((TimerId::Reactor, PillKind::Reactor, "Reactor".into()));
     ids.push((TimerId::Freezer, PillKind::Freezer, "Freezer".into()));
     ids.push((TimerId::Workbench, PillKind::Workbench, "Workbench".into()));
@@ -111,49 +110,7 @@ pub fn pills(state: &AppState, now_ms: u64) -> Vec<Pill> {
     }
     // Finished timers have the smallest end times, so one sort by end time does both jobs.
     out.sort_by_key(|(ends, _)| *ends);
-    let mut shown: Vec<Pill> = roulette_pill(state).into_iter().collect();
-    shown.extend(out.into_iter().map(|(_, p)| p));
-    shown.truncate(MAX_PILLS);
-    shown
-}
-
-/// The next roulette bet, on top while the player is at the table: "$50k Red" and how far
-/// down the ladder it is ("3/8").
-fn roulette_pill(state: &AppState) -> Option<Pill> {
-    let r = &state.roulette;
-    if !state.settings.roulette_page || !r.at_table {
-        return None;
-    }
-    let s = r.summary();
-    let step = s.ladder.get(s.step as usize)?;
-    let target = match r.target {
-        crate::roulette::Target::Red => "Red",
-        crate::roulette::Target::Black => "Black",
-        crate::roulette::Target::Dozen1 => "1st 12",
-        crate::roulette::Target::Dozen2 => "2nd 12",
-        crate::roulette::Target::Dozen3 => "3rd 12",
-    };
-    let spread = if step.placement.on_target { String::new() } else { format!(" ({} spots)", step.placement.spots.len()) };
-    let depth = s.depth.max(1);
-    Some(Pill {
-        kind: PillKind::Roulette,
-        name: format!("{} {target}{spread}", money(step.stake)),
-        time: format!("{}/{depth}", s.step + 1),
-        progress: (s.step as f32 / depth as f32).clamp(0.0, 1.0),
-        done: false,
-    })
-}
-
-/// "$25k", "$1.2M".
-fn money(v: u64) -> String {
-    if v >= 1_000_000 {
-        let m = format!("{:.2}", v as f64 / 1e6);
-        format!("${}M", m.trim_end_matches('0').trim_end_matches('.'))
-    } else if v >= 1_000 {
-        format!("${}k", v / 1_000)
-    } else {
-        format!("${v}")
-    }
+    out.into_iter().map(|(_, p)| p).take(MAX_PILLS).collect()
 }
 
 /// Countdown text, rounded up so a timer never reads 00:00 while still running.
@@ -280,10 +237,22 @@ pub fn render(pills: &[Pill], client_w: i32, client_h: i32, size: PillSize, icon
 }
 
 /// 1.0 inside a rounded rectangle, 0.0 outside, in between on the corner edge.
-fn corner_coverage(x: i32, y: i32, w: i32, h: i32, r: f32) -> f32 {
+pub(crate) fn corner_coverage(x: i32, y: i32, w: i32, h: i32, r: f32) -> f32 {
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-    let dx = if fx < r { r - fx } else if fx > w as f32 - r { fx - (w as f32 - r) } else { 0.0 };
-    let dy = if fy < r { r - fy } else if fy > h as f32 - r { fy - (h as f32 - r) } else { 0.0 };
+    let dx = if fx < r {
+        r - fx
+    } else if fx > w as f32 - r {
+        fx - (w as f32 - r)
+    } else {
+        0.0
+    };
+    let dy = if fy < r {
+        r - fy
+    } else if fy > h as f32 - r {
+        fy - (h as f32 - r)
+    } else {
+        0.0
+    };
     if dx == 0.0 || dy == 0.0 {
         return 1.0;
     }
@@ -291,7 +260,7 @@ fn corner_coverage(x: i32, y: i32, w: i32, h: i32, r: f32) -> f32 {
 }
 
 /// Draws `rgb` over the canvas pixel with the given opacity. Pixels are premultiplied ARGB.
-fn blend(c: &mut Canvas, x: i32, y: i32, rgb: u32, alpha: f32) {
+pub(crate) fn blend(c: &mut Canvas, x: i32, y: i32, rgb: u32, alpha: f32) {
     if x < 0 || y < 0 || x >= c.w || y >= c.h || alpha <= 0.0 {
         return;
     }
@@ -308,12 +277,12 @@ fn blend(c: &mut Canvas, x: i32, y: i32, rgb: u32, alpha: f32) {
     c.pixels[i] = (out_a << 24) | ch(16) | ch(8) | ch(0);
 }
 
-fn text_width(text: &str, px: f32) -> i32 {
+pub(crate) fn text_width(text: &str, px: f32) -> i32 {
     text.chars().map(|ch| font().metrics(ch, px).advance_width).sum::<f32>().ceil() as i32
 }
 
 /// Shortens a name with "…" until it fits the given width.
-fn fit(name: &str, px: f32, room: i32) -> String {
+pub(crate) fn fit(name: &str, px: f32, room: i32) -> String {
     if text_width(name, px) <= room {
         return name.to_string();
     }
@@ -329,7 +298,7 @@ fn fit(name: &str, px: f32, room: i32) -> String {
 }
 
 /// Draws text starting at `x`, vertically centred on `mid` by the height of capital letters.
-fn draw_text(c: &mut Canvas, text: &str, x: i32, mid: f32, px: f32, rgb: u32) {
+pub(crate) fn draw_text(c: &mut Canvas, text: &str, x: i32, mid: f32, px: f32, rgb: u32) {
     let f = font();
     let cap = f.metrics('H', px).height as f32;
     let baseline = (mid + cap / 2.0).round() as i32;
@@ -351,7 +320,7 @@ fn draw_text(c: &mut Canvas, text: &str, x: i32, mid: f32, px: f32, rgb: u32) {
 }
 
 /// Scales the icon to fit a square of `size` pixels, keeping its shape, and draws it centred.
-fn draw_icon(c: &mut Canvas, icon: &Icon, x: i32, y: i32, size: i32) {
+pub(crate) fn draw_icon(c: &mut Canvas, icon: &Icon, x: i32, y: i32, size: i32) {
     let scale = size as f32 / icon.w.max(icon.h) as f32;
     let (dw, dh) = (((icon.w as f32 * scale).round() as i32).max(1), ((icon.h as f32 * scale).round() as i32).max(1));
     let (ox, oy) = (x + (size - dw) / 2, y + (size - dh) / 2);
@@ -428,19 +397,6 @@ mod tests {
         s.settings.tax_timer = false;
         assert!(pills(&s, MIN).iter().all(|p| p.kind != PillKind::Tax));
         assert!(render(&[], 2560, 1440, PillSize::Normal, &Icons::default()).is_none());
-    }
-
-    #[test]
-    fn roulette_pill_only_at_the_table() {
-        let mut s = sample();
-        assert!(pills(&s, MIN).iter().all(|p| p.kind != PillKind::Roulette));
-        s.roulette.at_table = true;
-        let first = pills(&s, MIN).remove(0);
-        assert_eq!((first.kind, first.name.as_str()), (PillKind::Roulette, "$25k Red"));
-        assert!(first.time.starts_with("1/"));
-        s.settings.roulette_page = false;
-        assert!(pills(&s, MIN).iter().all(|p| p.kind != PillKind::Roulette));
-        assert_eq!(money(1_250_000), "$1.25M");
     }
 
     #[test]

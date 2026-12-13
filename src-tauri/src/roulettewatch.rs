@@ -60,23 +60,56 @@ fn set_at_table(app: &AppHandle, at: bool) {
     }
 }
 
-fn mark(app: &AppHandle, outcome: Outcome) {
+fn badge_rect(v: &GameView) -> Rect {
+    let h = f64::from(v.client.h);
+    let half = (BADGE_HALF_W * h) as i32;
+    let cx = v.client.x + v.client.w / 2;
+    let y0 = v.client.y + (BADGE_TOP * h) as i32;
+    Rect { x: cx - half, y: y0, w: 2 * half, h: ((BADGE_BOTTOM - BADGE_TOP) * h) as i32 }
+}
+
+/// Whether the winning number pays the bet the helper told the player to place.
+fn spin_wins(spin: Spin, target: rob_run_core::roulette::Target) -> Option<bool> {
+    use rob_run_core::roulette::Target;
+    match (spin.number, target) {
+        (Some(n), t) => Some(t.numbers().contains(&n)),
+        (None, Target::Red) => Some(spin.colour == Colour::Red),
+        (None, Target::Black) => Some(spin.colour == Colour::Black),
+        (None, _) => (spin.colour == Colour::Green).then_some(false),
+    }
+}
+
+fn mark(app: &AppHandle, outcome: Option<Outcome>, spin: Option<Spin>) {
     let ctx = app.state::<AppCtx>();
     {
         let mut st = ctx.state.lock().unwrap();
-        let won = match outcome {
-            Outcome::Won { amount } => {
-                st.roulette.won();
-                Some(amount)
-            }
-            Outcome::Lost => {
-                st.roulette.lost();
-                None
-            }
+        if let Some(sp) = spin {
+            st.roulette.spun(sp);
+        }
+        let by_spin = spin.and_then(|sp| spin_wins(sp, st.roulette.target));
+        // The player's own "You" line is the surest sign; without it, the winning number
+        // against the bet the page asked for.
+        let won = match (outcome, by_spin) {
+            (Some(Outcome::Won { amount }), _) => Some(Some(amount)),
+            (Some(Outcome::Lost), Some(true)) => Some(Some(0)),
+            (Some(Outcome::Lost), _) => Some(None),
+            (None, _) => None,
         };
+        let Some(won) = won else {
+            drop(st);
+            ctx.save();
+            ctx.refresh_hud();
+            let _ = app.emit("changed", ());
+            return;
+        };
+        if won.is_some() {
+            st.roulette.won();
+        } else {
+            st.roulette.lost();
+        }
         st.roulette.last_read = Some(AutoRead { won, at_ms: wall_ms() });
     }
-    log::line(&format!("roulette: marked {outcome:?}"));
+    log::line(&format!("roulette: marked {outcome:?}, spin {spin:?}"));
     ctx.save();
     ctx.refresh_hud();
     let _ = app.emit("changed", ());
@@ -137,6 +170,16 @@ fn run(app: AppHandle) {
                 look.chips = tray_counts(&words, area.w as f32, view.client.h as f32).map(|c| tray_value(&c));
             }
         } else if watcher.at_table() {
+            let b = badge_rect(&view);
+            if let Some(px) = capture(b) {
+                if let Some(colour) = badge(&px) {
+                    let (big, w2, h2) = badge_for_reading(&px, b.w as usize, b.h as usize);
+                    let text =
+                        recognise(&engine, &big, w2 as i32, h2 as i32).map(|ws| ws.iter().map(|w| w.text.clone()).collect::<String>()).unwrap_or_default();
+                    look.spin = Some(Spin { colour, number: badge_number(&text, colour) });
+                    log::line(&format!("roulette: badge {colour:?}, read {text:?}"));
+                }
+            }
             let r = winners_rect(&view);
             if let Some(px) = capture(r) {
                 if let Ok(words) = recognise(&engine, &px, r.w, r.h) {
@@ -163,8 +206,9 @@ fn run(app: AppHandle) {
             last_text = seen_text;
         }
         set_at_table(&app, watcher.at_table() || just_sat);
-        if let Some(o) = outcome {
-            mark(&app, o);
+        let spin = watcher.take_spin();
+        if outcome.is_some() || spin.is_some() {
+            mark(&app, outcome, spin);
         }
     }
 }
@@ -173,5 +217,5 @@ fn run(app: AppHandle) {
 fn run(app: AppHandle) {
     let _ = (wanted(&app), tray_rect, winners_rect, capture, GameWindow::default());
     set_at_table(&app, false);
-    let _ = mark as fn(&AppHandle, Outcome);
+    let _ = (mark as fn(&AppHandle, Option<Outcome>, Option<Spin>), badge_rect);
 }

@@ -34,7 +34,8 @@ export interface Settings {
 export type PeekKey = "left_alt" | "right_alt" | "caps_lock" | "grave" | "f2" | "f3" | "f4" | "mouse4" | "mouse5";
 export interface RunningTimer { started_ms: number; ends_ms: number; auto: boolean; notified: boolean }
 export type RouletteTarget = "red" | "black" | "dozen1" | "dozen2" | "dozen3";
-export interface RouletteInputs { base: number; auto_base: boolean; risk: "safer" | "normal" | "bolder"; target: RouletteTarget; bankroll: number; step: number; profit: number; spins: number; wins: number; busts: number; undo: unknown[]; at_table: boolean; last_read: { won: number | null; at_ms: number } | null }
+export interface RouletteInputs { base: number; auto_base: boolean; risk: "safer" | "normal" | "bolder"; target: RouletteTarget; bankroll: number; step: number; profit: number; spins: number; wins: number; busts: number; undo: unknown[]; at_table: boolean; last_read: { won: number | null; at_ms: number } | null;
+  spins_seen: { colour: "red" | "black" | "green"; number: number | null }[]; bets: { stake: number; target: RouletteTarget; won: boolean; profit: number }[] }
 /** One stack: the numbers it covers and what goes on it. */
 export interface Spot { numbers: number[]; amount: number }
 export interface Placement { on_target: boolean; spots: Spot[] }

@@ -37,6 +37,101 @@ pub const WINNERS_RIGHT: f64 = 0.70;
 pub const WINNERS_TOP: f64 = 0.17;
 pub const WINNERS_BOTTOM: f64 = 0.45;
 
+/// The winning number's badge (a diamond, red, black or green, with the number in white)
+/// shows for 2-3 s above the wheel after the spin. Inner box around the digits, as
+/// offsets from the picture's centre in picture heights, and from the top.
+pub const BADGE_HALF_W: f64 = 0.032;
+pub const BADGE_TOP: f64 = 0.13;
+pub const BADGE_BOTTOM: f64 = 0.19;
+
+/// Colour of a pocket, or of the winning number's badge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Colour {
+    Red,
+    Black,
+    Green,
+}
+
+impl Colour {
+    pub fn of(n: u8) -> Colour {
+        if n == 0 {
+            Colour::Green
+        } else if crate::roulette::RED.contains(&n) {
+            Colour::Red
+        } else {
+            Colour::Black
+        }
+    }
+}
+
+/// Near-white, unsaturated: the badge's digits.
+fn digit_px(p: &[u8]) -> bool {
+    let (mn, mx) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+    mn > 170 && mx - mn < 60
+}
+
+/// The badge's colour, when a badge shows in the digit box (BGRA): enough white digits
+/// on a red, dark or green fill.
+pub fn badge(bgra: &[u8]) -> Option<Colour> {
+    let px: Vec<&[u8; 4]> = bgra.as_chunks::<4>().0.iter().collect();
+    if px.is_empty() {
+        return None;
+    }
+    let n = px.len() as f64;
+    let share = |f: &dyn Fn(i32, i32, i32) -> bool| px.iter().filter(|p| f(p[2] as i32, p[1] as i32, p[0] as i32)).count() as f64 / n;
+    let white = px.iter().filter(|p| digit_px(&p[..])).count() as f64 / n;
+    if white < 0.04 {
+        return None;
+    }
+    let red = share(&|r, g, b| r > 170 && g < 120 && b < 120);
+    let green = share(&|r, g, b| g > 110 && g > r + 40 && g > b + 20);
+    let dark = share(&|r, g, b| r.max(g).max(b) < 70);
+    if red > 0.2 {
+        Some(Colour::Red)
+    } else if green > 0.2 {
+        Some(Colour::Green)
+    } else if dark > 0.2 {
+        Some(Colour::Black)
+    } else {
+        None
+    }
+}
+
+/// The badge's digits black on white, three times the size with a margin, for the text
+/// recogniser.
+pub fn badge_for_reading(bgra: &[u8], w: usize, h: usize) -> (Vec<u8>, usize, usize) {
+    const K: usize = 3;
+    const PAD: usize = 24;
+    let (w2, h2) = (w * K + 2 * PAD, h * K + 2 * PAD);
+    let mut out = vec![255u8; w2 * h2 * 4];
+    for y in 0..h * K {
+        for x in 0..w * K {
+            let i = ((y / K) * w + x / K) * 4;
+            if digit_px(&bgra[i..i + 4]) {
+                let o = ((y + PAD) * w2 + x + PAD) * 4;
+                out[o..o + 3].copy_from_slice(&[0, 0, 0]);
+            }
+        }
+    }
+    (out, w2, h2)
+}
+
+/// The winning number from the recognised badge text, when it is 0-36 and agrees with
+/// the badge's colour.
+pub fn badge_number(text: &str, colour: Colour) -> Option<u8> {
+    let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+    let n: u8 = digits.parse().ok().filter(|n| *n <= 36)?;
+    (Colour::of(n) == colour).then_some(n)
+}
+
+/// What the badge showed: always its colour, the number when it was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Spin {
+    pub colour: Colour,
+    pub number: Option<u8>,
+}
+
 /// A hide shorter than this with no winners panel was not a spin (the exchange, a
 /// menu); the round goes on. The spin and results keep the tray hidden about 20 s.
 pub const SPIN_HIDE_MS: u64 = 12_000;
@@ -168,6 +263,8 @@ pub struct Look {
     pub chips: Option<u64>,
     /// The winners panel, when it shows (see `winners`).
     pub winners: Option<Option<u64>>,
+    /// The winning number's badge, when it shows.
+    pub spin: Option<Spin>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -189,6 +286,7 @@ enum Phase {
         chips: Chips,
         won: Option<u64>,
         saw_winners: bool,
+        spin: Option<Spin>,
     },
 }
 
@@ -221,6 +319,8 @@ impl Chips {
 #[derive(Debug, Clone, Default)]
 pub struct Watcher {
     phase: Phase,
+    /// The badge seen in the round that ended last, until taken.
+    spin: Option<Spin>,
 }
 
 impl Watcher {
@@ -231,6 +331,11 @@ impl Watcher {
             Phase::Betting(_) => "betting",
             Phase::Hidden { .. } => "hidden",
         }
+    }
+
+    /// The winning number's badge from the round that just ended, once.
+    pub fn take_spin(&mut self) -> Option<Spin> {
+        self.spin.take()
     }
 
     pub fn at_table(&self) -> bool {
@@ -248,9 +353,10 @@ impl Watcher {
                 c.see(look.chips);
                 Phase::Betting(c)
             }
-            Phase::Betting(chips) => Phase::Hidden { since_ms: now_ms, chips, won: None, saw_winners: false }.with(look),
-            Phase::Hidden { since_ms, chips, won, saw_winners } if look.tray => {
-                if saw_winners || now_ms.saturating_sub(since_ms) >= SPIN_HIDE_MS {
+            Phase::Betting(chips) => Phase::Hidden { since_ms: now_ms, chips, won: None, saw_winners: false, spin: None }.with(look),
+            Phase::Hidden { since_ms, chips, won, saw_winners, spin } if look.tray => {
+                if saw_winners || spin.is_some() || now_ms.saturating_sub(since_ms) >= SPIN_HIDE_MS {
+                    self.spin = spin;
                     // A "You" line is a win whatever the chip counts said; a loss needs the
                     // counts not to say that nothing was bet.
                     out = match won {
@@ -281,9 +387,19 @@ fn start(look: &Look) -> Chips {
 
 impl Phase {
     fn with(self, look: &Look) -> Phase {
-        match (self, look.winners) {
-            (Phase::Hidden { since_ms, chips, won, .. }, Some(you)) => Phase::Hidden { since_ms, chips, won: you.or(won), saw_winners: true },
-            (p, _) => p,
+        match self {
+            Phase::Hidden { since_ms, chips, won, saw_winners, spin } => Phase::Hidden {
+                since_ms,
+                chips,
+                won: look.winners.flatten().or(won),
+                saw_winners: saw_winners || look.winners.is_some(),
+                // A read number beats a colour alone.
+                spin: match (spin, look.spin) {
+                    (Some(old), Some(new)) if old.number.is_some() && new.number.is_none() => Some(old),
+                    (old, new) => new.or(old),
+                },
+            },
+            p => p,
         }
     }
 }
@@ -330,7 +446,29 @@ mod tests {
     }
 
     fn look(tray: bool, chips: Option<u64>, winners: Option<Option<u64>>) -> Look {
-        Look { tray, chips, winners }
+        Look { tray, chips, winners, spin: None }
+    }
+
+    #[test]
+    fn badge_number_must_match_its_colour() {
+        assert_eq!(badge_number("32", Colour::Red), Some(32));
+        assert_eq!(badge_number("32", Colour::Black), None);
+        assert_eq!(badge_number(" 29 ", Colour::Black), Some(29));
+        assert_eq!(badge_number("0", Colour::Green), Some(0));
+        assert_eq!(badge_number("52", Colour::Red), None);
+    }
+
+    #[test]
+    fn spin_is_kept_for_the_round() {
+        let mut wt = Watcher::default();
+        wt.feed(&look(true, Some(100_000), None), 0);
+        wt.feed(&look(false, None, None), 1000);
+        let red32 = Spin { colour: Colour::Red, number: Some(32) };
+        wt.feed(&Look { spin: Some(red32), ..Look::default() }, 9000);
+        wt.feed(&Look { spin: Some(Spin { colour: Colour::Red, number: None }), ..Look::default() }, 10_000);
+        assert_eq!(wt.feed(&look(true, Some(100_000), None), 20_000), Some(Outcome::Lost));
+        assert_eq!(wt.take_spin(), Some(red32));
+        assert_eq!(wt.take_spin(), None);
     }
 
     #[test]
