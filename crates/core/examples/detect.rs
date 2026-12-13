@@ -16,7 +16,11 @@ fn main() {
             other => panic!("{path}: unsupported colour type {other:?}"),
         };
         let bgrx: Vec<u8> = buf[..info.buffer_size()].chunks_exact(step).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
-        let frame = Frame::new(info.width, info.height, &bgrx).expect("frame size");
+        let mut frame = Frame::new(info.width, info.height, &bgrx).expect("frame size");
+        // As the app does: read with the panel colour measured on this screen.
+        if let Some(p) = measure_panel(&frame, info.height) {
+            frame = frame.with_panel(p);
+        }
         let share = panel_share(&frame, 4);
         let started = std::time::Instant::now();
         let tiles = find_tiles(&frame).map(|g| (g.tiles.len(), g.slot, g.panel));

@@ -42,6 +42,25 @@ struct Capture {
 // mutex around them makes sure only one does at a time.
 unsafe impl Send for Capture {}
 
+/// A waiting frame at most this old is used as it is.
+const FRESH_MS: i64 = 25;
+/// How long a copy waits for a newer frame than a stale one in the pool.
+const WAIT_MS: u64 = 40;
+
+/// How long ago the game showed `frame`, from its timestamp (QueryPerformanceCounter time).
+fn frame_age_ms(frame: &windows::Graphics::Capture::Direct3D11CaptureFrame) -> i64 {
+    use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+    let Ok(at) = frame.SystemRelativeTime() else { return 0 };
+    let (mut now, mut freq) = (0i64, 0i64);
+    unsafe {
+        if QueryPerformanceCounter(&mut now).is_err() || QueryPerformanceFrequency(&mut freq).is_err() || freq <= 0 {
+            return 0;
+        }
+    }
+    let now_100ns = (now as i128 * 10_000_000 / freq as i128) as i64;
+    (now_100ns - at.Duration) / 10_000
+}
+
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
 /// Set once capture failed or is not allowed here: GDI from then on, for this run.
 static OFF: AtomicBool = AtomicBool::new(false);
@@ -164,11 +183,24 @@ impl Capture {
     }
 
     /// Takes the newest frame out of the pool, if a new one came, and keeps a copy of it.
+    ///
+    /// The pool holds only two frames and Windows drops every frame that comes while both
+    /// are waiting, so what waits there is from just after the previous copy, not from now.
+    /// A waiting frame older than `FRESH_MS` is thrown away and the next one waited for (at
+    /// most `WAIT_MS`): copies a few hundred ms old made boxes come and go as the mouse moved.
+    /// An empty pool means the game showed nothing new since, so the kept copy is current.
     unsafe fn refresh(&mut self) -> windows::core::Result<()> {
-        let mut newest = None;
-        while let Ok(frame) = self.pool.TryGetNextFrame() {
-            if let Some(old) = newest.replace(frame) {
-                let _ = old.Close();
+        let mut newest = self.drain();
+        if newest.as_ref().is_some_and(|f| frame_age_ms(f) > FRESH_MS) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(WAIT_MS);
+            while std::time::Instant::now() < deadline {
+                if let Some(fresh) = self.drain() {
+                    if let Some(old) = newest.replace(fresh) {
+                        let _ = old.Close();
+                    }
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
         let Some(frame) = newest else { return Ok(()) };
@@ -201,6 +233,17 @@ impl Capture {
         }
         let _ = frame.Close();
         Ok(())
+    }
+
+    /// Every frame waiting in the pool taken out; the newest kept, the rest closed.
+    fn drain(&self) -> Option<windows::Graphics::Capture::Direct3D11CaptureFrame> {
+        let mut newest = None;
+        while let Ok(frame) = self.pool.TryGetNextFrame() {
+            if let Some(old) = newest.replace(frame) {
+                let _ = old.Close();
+            }
+        }
+        newest
     }
 
     unsafe fn copy(&mut self, area: Rect) -> windows::core::Result<Option<Vec<u8>>> {

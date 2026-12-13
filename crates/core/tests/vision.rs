@@ -379,3 +379,19 @@ fn brown_or_black_evenly_spaced_lines_are_not_a_menu() {
         assert_eq!(measure_panel(&Frame::new(w, h, &data).unwrap(), 1440), None);
     }
 }
+
+#[test]
+fn reads_a_trunk_with_desert_light_through_the_panel() {
+    // Bright sand behind the see-through panels warms the lines between the tiles to about
+    // (89, 77, 64): red over green over blue, too warm for the old neutral-grey rule, so
+    // no row of slots was found and the open trunk got no boxes at all.
+    let Some((w, h, data)) = load("trunk_desert_1440p.png") else { return };
+    let frame = Frame::new(w, h, &data).unwrap();
+    assert!(measure_panel(&frame, 1440).is_some(), "rows of slots are found");
+    let grid = find_tiles(&frame).expect("trunk and bag are open");
+    assert!(grid.tiles.len() >= 70, "{} tiles", grid.tiles.len());
+    let Some(mut detector) = detector() else { return };
+    let found = detector.detect(&frame);
+    let collection = found.items.iter().filter(|i| i.collection).count();
+    assert!(collection >= 6, "{collection} collection items");
+}
