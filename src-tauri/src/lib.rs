@@ -222,6 +222,7 @@ pub fn run() {
             commands::load,
             commands::save,
             commands::timer_start,
+            commands::lab_results_reset,
             commands::timer_reset,
             commands::grow_room_add,
             commands::grow_room_rename,

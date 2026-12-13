@@ -19,6 +19,9 @@ pub struct LabSetup {
     // Freezer upgrades.
     pub evaporator: bool,
     pub refrigerant: bool,
+    /// Concentrate the player has taken out of their reactor, counted from the game log:
+    /// uncommon, epic, legendary. The log does not say which reagents went in.
+    pub measured: [u32; 3],
 }
 
 impl Default for LabSetup {
@@ -34,6 +37,7 @@ impl Default for LabSetup {
             scales: false,
             evaporator: false,
             refrigerant: false,
+            measured: [0; 3],
         }
     }
 }
@@ -43,8 +47,21 @@ pub struct LabSummary {
     pub reagents: u32,
     /// Concentrate units made by the batch.
     pub units: u32,
-    /// Odds in percent: uncommon, epic, legendary.
+    /// Odds in percent for the whole batch: uncommon, epic, legendary.
     pub odds: [f64; 3],
+    /// Odds for one regular and one quality reagent with the chosen add-ons.
+    pub regular_odds: [f64; 3],
+    pub quality_odds: [f64; 3],
+    /// What one reagent is worth cooked (best of crystals or powder, on average) and
+    /// sold raw: regular, quality.
+    pub per_reagent: [f64; 2],
+    pub reagent_raw: [f64; 2],
+    /// The player's own reactor results from the game log, and their share in percent
+    /// (`None` until at least one was seen).
+    pub measured: [u32; 3],
+    pub measured_odds: Option<[f64; 3]>,
+    /// Average crystal value per concentrate at the measured odds.
+    pub measured_crystal: Option<f64>,
     /// Expected crystals by rarity.
     pub expected: [f64; 3],
     pub concentrate_value: f64,
@@ -117,23 +134,37 @@ impl LabSetup {
         b.freezer_base_min * 60.0 / (1.0 + self.freezer_bonus(b))
     }
 
+    /// Odds in percent (uncommon, epic, legendary) for one reagent of the given kind.
+    /// The game rolls each concentrate's rarity; quality reagents and add-ons scale up the
+    /// epic and legendary weights (see `Balance`), so the result always sums to 100.
+    pub fn reagent_odds(&self, quality: bool, b: &Balance) -> [f64; 3] {
+        let mut w = b.base_odds;
+        let fits = self.fits(b);
+        for (on, m) in [
+            (quality, b.quality_weight),
+            (self.mixing_engine && fits.mixing_engine, b.mixing_engine_weight),
+            (self.thermometer && fits.thermometer, b.thermometer_weight),
+            (self.converter && fits.converter, b.converter_weight),
+        ] {
+            if on {
+                w[1] *= m[0];
+                w[2] *= m[1];
+            }
+        }
+        let total: f64 = w.iter().sum();
+        if total <= 0.0 {
+            return [100.0, 0.0, 0.0];
+        }
+        w.map(|x| x * 100.0 / total)
+    }
+
+    /// Odds for the whole batch: each reagent rolls on its own odds, so the batch is the
+    /// mix of regular and quality odds by how many of each went in.
     pub fn odds(&self, b: &Balance) -> [f64; 3] {
         let reagents = self.regular_reagents + self.quality_reagents;
         let q = if reagents > 0 { self.quality_reagents as f64 / reagents as f64 } else { 0.0 };
-        let mut e = b.base_odds[1] + b.quality_odds[0] * q;
-        let mut l = b.base_odds[2] + b.quality_odds[1] * q;
-        let fits = self.fits(b);
-        for (on, add) in [
-            (self.mixing_engine && fits.mixing_engine, b.mixing_engine_odds),
-            (self.thermometer && fits.thermometer, b.thermometer_odds),
-            (self.converter && fits.converter, b.converter_odds),
-        ] {
-            if on {
-                e += add[0];
-                l += add[1];
-            }
-        }
-        [(100.0 - e - l).max(0.0), e, l]
+        let (r, h) = (self.reagent_odds(false, b), self.reagent_odds(true, b));
+        [0, 1, 2].map(|i| r[i] * (1.0 - q) + h[i] * q)
     }
 
     pub fn summary(&self, b: &Balance) -> LabSummary {
@@ -153,10 +184,26 @@ impl LabSetup {
         let freezer_secs = freezer_loads as f64 * freezer_secs_per_load;
         let batch_secs = reactor_secs + freezer_secs;
         let best = crystal_value.max(powder_value);
+        let per_unit = b.concentrate_per_reagent[tier(self.reactor_tier)] as f64;
+        let cooked = |o: [f64; 3]| {
+            let m = |v: [f64; 3]| (o[0] * v[0] + o[1] * v[1] + o[2] * v[2]) / 100.0;
+            per_unit * m(b.crystal_value).max(b.powder_per_crystal * m(b.powder_value))
+        };
+        let (regular_odds, quality_odds) = (self.reagent_odds(false, b), self.reagent_odds(true, b));
+        let seen: u32 = self.measured.iter().sum();
+        let measured_odds = (seen > 0).then(|| self.measured.map(|n| n as f64 * 100.0 / seen as f64));
+        let measured_crystal = measured_odds.map(|o| (o[0] * b.crystal_value[0] + o[1] * b.crystal_value[1] + o[2] * b.crystal_value[2]) / 100.0);
         LabSummary {
             reagents,
             units,
             odds,
+            regular_odds,
+            quality_odds,
+            per_reagent: [cooked(regular_odds), cooked(quality_odds)],
+            reagent_raw: b.reagent_value,
+            measured: self.measured,
+            measured_odds,
+            measured_crystal,
             expected: [u * odds[0] / 100.0, u * odds[1] / 100.0, u * odds[2] / 100.0],
             concentrate_value: u * mix(b.concentrate_value),
             crystal_value,
@@ -243,6 +290,41 @@ mod tests {
         assert!((mid.freezer_secs_per_load(&b) - 1800.0 / 1.117).abs() < 1e-6);
         // Tier III takes everything.
         assert!((all(3, 3).freezer_secs_per_load(&b) - 1800.0 / 1.247).abs() < 1e-6);
+    }
+
+    #[test]
+    fn quality_reagents_are_clearly_better() {
+        let b = Balance::default();
+        let base = LabSetup::default();
+        let q = base.reagent_odds(true, &b);
+        assert!((q[0] - 40.0).abs() < 1e-9 && (q[1] - 40.0).abs() < 1e-9 && (q[2] - 20.0).abs() < 1e-9);
+        let s = base.summary(&b);
+        // A quality reagent cooked is worth at least 20% more than a regular one, and both beat
+        // selling them raw.
+        assert!(s.per_reagent[1] > s.per_reagent[0] * 1.2, "{:?}", s.per_reagent);
+        assert!(s.per_reagent[0] > s.reagent_raw[0] && s.per_reagent[1] > s.reagent_raw[1]);
+        // Half and half sits halfway.
+        let mix = LabSetup { regular_reagents: 2, quality_reagents: 2, ..Default::default() }.odds(&b);
+        assert!((mix[2] - 12.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn full_reactor_matches_what_the_log_showed() {
+        let b = Balance::default();
+        let full = LabSetup { reactor_tier: 3, mixing_engine: true, thermometer: true, converter: true, ..Default::default() };
+        let o = full.reagent_odds(false, &b);
+        // Michael's log, 2026-12-12: 8 / 18 / 13 of 38, about 21 / 47 / 34.
+        assert!((o[0] - 21.0).abs() < 2.0 && (o[1] - 47.0).abs() < 2.0 && (o[2] - 34.0).abs() < 2.0, "{o:?}");
+        let q = full.reagent_odds(true, &b);
+        assert!(q[2] > 55.0 && q.iter().all(|x| *x >= 0.0));
+    }
+
+    #[test]
+    fn measured_results_become_odds() {
+        let b = Balance::default();
+        let s = LabSetup { measured: [8, 18, 14], ..Default::default() }.summary(&b);
+        assert_eq!(s.measured_odds, Some([20.0, 45.0, 35.0]));
+        assert!(LabSetup::default().summary(&b).measured_odds.is_none());
     }
 
     #[test]

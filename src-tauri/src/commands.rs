@@ -29,6 +29,8 @@ pub fn save(app: AppHandle, ctx: State<AppCtx>, mut state: AppState) -> Snapshot
         state.sanitize();
         state.visit_room = cur.visit_room;
         state.log_seen_ms = cur.log_seen_ms;
+        // Counted from the game log by the app; the window's copy may be out of date.
+        state.lab.measured = cur.lab.measured;
         state.pending_use = cur.pending_use.clone();
         state.drop_hidden_timers();
         let changed = cur.settings.start_mode != state.settings.start_mode;
@@ -42,6 +44,15 @@ pub fn save(app: AppHandle, ctx: State<AppCtx>, mut state: AppState) -> Snapshot
     }
     ctx.save();
     ctx.refresh_hud();
+    ctx.snapshot(&app)
+}
+
+/// Forgets the reactor results counted from the game log, for a fresh count after
+/// changing reagents or add-ons.
+#[tauri::command]
+pub fn lab_results_reset(app: AppHandle, ctx: State<AppCtx>) -> Snapshot {
+    ctx.state.lock().unwrap().lab.measured = [0; 3];
+    ctx.save();
     ctx.snapshot(&app)
 }
 

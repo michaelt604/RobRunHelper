@@ -236,3 +236,9 @@ nav[hidden] { display: none; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
 .stack-s { display: flex; flex-direction: column; gap: 6px; }
 .stack-s .hd { font-size: 17px; color: var(--muted); }
+
+.per-reagent .row { flex-wrap: nowrap; padding: 6px 0; }
+.per-reagent .row > div:nth-child(2) { flex: 1; }
+.per-reagent .art { width: 44px; height: 40px; flex: none; }
+.per-reagent .right { display: flex; flex-direction: column; text-align: right; }
+.per-reagent .btn { margin-top: 8px; }
