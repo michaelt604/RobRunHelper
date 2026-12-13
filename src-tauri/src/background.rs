@@ -83,7 +83,8 @@ fn spawn_menu_hint(app: AppHandle, path: PathBuf) {
             }
             size = now;
             let lines = tail.read_new_lines().unwrap_or_default();
-            if lines.iter().any(|l| l.contains("Use target: ")) {
+            if let Some(last) = lines.iter().rev().find(|l| l.contains("Use target: ")) {
+                ctx.overlay.set_at_table(last.contains("CollectionTableTargetProvider"));
                 ctx.overlay.expect_menu();
             }
         }

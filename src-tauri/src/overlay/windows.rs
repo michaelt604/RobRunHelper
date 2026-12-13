@@ -604,7 +604,9 @@ impl Worker {
         let started = std::time::Instant::now();
         let found = detector.detect(&frame);
         let look_ms = started.elapsed().as_millis();
-        let collection: Vec<_> = found.items.iter().filter(|i| i.collection).collect();
+        // At the collection table the left panel only pictures what the offered set needs.
+        let table_edge = if shared.lock().unwrap().at_table { rob_run_core::stock::bag_left(&found) } else { None };
+        let collection: Vec<_> = found.items.iter().filter(|i| i.collection && table_edge.is_none_or(|x| i.rect.x >= x)).collect();
         crate::health::watch::look(found.inventory_open && found.tiles > 0);
         out.inventory_open = found.inventory_open;
         out.slot = found.slot;
