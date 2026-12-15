@@ -22,11 +22,11 @@ fn font() -> &'static Font {
     FONT.get_or_init(|| Font::from_bytes(FONT_BYTES, FontSettings::default()).expect("bundled font is valid"))
 }
 
-const TEXT: u32 = 0xECEBE6;
-const GOLD: u32 = 0xF2B72E;
+pub(crate) const TEXT: u32 = 0xECEBE6;
+pub(crate) const GOLD: u32 = 0xF2B72E;
 /// Background: near-black at 50%, so the game stays visible behind it.
-const BG: u32 = 0x0C0D0C;
-const BG_ALPHA: f32 = 0.5;
+pub(crate) const BG: u32 = 0x0C0D0C;
+pub(crate) const BG_ALPHA: f32 = 0.5;
 /// At most this many pills are drawn, soonest first.
 pub const MAX_PILLS: usize = 10;
 
@@ -37,10 +37,12 @@ pub enum PillKind {
     Freezer,
     Workbench,
     Tax,
+    /// The next roulette bet, while the player is at the table.
+    Roulette,
 }
 
 impl PillKind {
-    pub const ALL: [PillKind; 5] = [PillKind::Grow, PillKind::Reactor, PillKind::Freezer, PillKind::Workbench, PillKind::Tax];
+    pub const ALL: [PillKind; 6] = [PillKind::Grow, PillKind::Reactor, PillKind::Freezer, PillKind::Workbench, PillKind::Tax, PillKind::Roulette];
 
     /// File name (without extension) of this kind's icon in the app's icon folder.
     pub fn icon_name(self) -> &'static str {
@@ -50,6 +52,7 @@ impl PillKind {
             PillKind::Freezer => "freezer",
             PillKind::Workbench => "workbench",
             PillKind::Tax => "tax",
+            PillKind::Roulette => "roulette",
         }
     }
 
@@ -61,6 +64,7 @@ impl PillKind {
             PillKind::Freezer => 0x5FB6E8,
             PillKind::Workbench => 0xB9B6A8,
             PillKind::Tax => 0xE3C84E,
+            PillKind::Roulette => 0xC5FB33,
         }
     }
 }
@@ -83,8 +87,7 @@ pub fn pills(state: &AppState, now_ms: u64) -> Vec<Pill> {
     if !state.settings.timer_pills {
         return Vec::new();
     }
-    let mut ids: Vec<(TimerId, PillKind, String)> =
-        state.grow_rooms.iter().map(|r| (TimerId::Grow(r.id), PillKind::Grow, r.name.clone())).collect();
+    let mut ids: Vec<(TimerId, PillKind, String)> = state.grow_rooms.iter().map(|r| (TimerId::Grow(r.id), PillKind::Grow, r.name.clone())).collect();
     ids.push((TimerId::Reactor, PillKind::Reactor, "Reactor".into()));
     ids.push((TimerId::Freezer, PillKind::Freezer, "Freezer".into()));
     ids.push((TimerId::Workbench, PillKind::Workbench, "Workbench".into()));
@@ -137,6 +140,7 @@ pub struct Icons {
     pub freezer: Option<Icon>,
     pub workbench: Option<Icon>,
     pub tax: Option<Icon>,
+    pub roulette: Option<Icon>,
 }
 
 impl Icons {
@@ -147,6 +151,7 @@ impl Icons {
             PillKind::Freezer => self.freezer.as_ref(),
             PillKind::Workbench => self.workbench.as_ref(),
             PillKind::Tax => self.tax.as_ref(),
+            PillKind::Roulette => self.roulette.as_ref(),
         }
         .filter(|i| i.w > 0 && i.h > 0 && i.rgba.len() == (i.w * i.h * 4) as usize)
     }
@@ -158,6 +163,7 @@ impl Icons {
             PillKind::Freezer => &mut self.freezer,
             PillKind::Workbench => &mut self.workbench,
             PillKind::Tax => &mut self.tax,
+            PillKind::Roulette => &mut self.roulette,
         } = Some(icon);
     }
 }
@@ -231,10 +237,22 @@ pub fn render(pills: &[Pill], client_w: i32, client_h: i32, size: PillSize, icon
 }
 
 /// 1.0 inside a rounded rectangle, 0.0 outside, in between on the corner edge.
-fn corner_coverage(x: i32, y: i32, w: i32, h: i32, r: f32) -> f32 {
+pub(crate) fn corner_coverage(x: i32, y: i32, w: i32, h: i32, r: f32) -> f32 {
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-    let dx = if fx < r { r - fx } else if fx > w as f32 - r { fx - (w as f32 - r) } else { 0.0 };
-    let dy = if fy < r { r - fy } else if fy > h as f32 - r { fy - (h as f32 - r) } else { 0.0 };
+    let dx = if fx < r {
+        r - fx
+    } else if fx > w as f32 - r {
+        fx - (w as f32 - r)
+    } else {
+        0.0
+    };
+    let dy = if fy < r {
+        r - fy
+    } else if fy > h as f32 - r {
+        fy - (h as f32 - r)
+    } else {
+        0.0
+    };
     if dx == 0.0 || dy == 0.0 {
         return 1.0;
     }
@@ -242,7 +260,7 @@ fn corner_coverage(x: i32, y: i32, w: i32, h: i32, r: f32) -> f32 {
 }
 
 /// Draws `rgb` over the canvas pixel with the given opacity. Pixels are premultiplied ARGB.
-fn blend(c: &mut Canvas, x: i32, y: i32, rgb: u32, alpha: f32) {
+pub(crate) fn blend(c: &mut Canvas, x: i32, y: i32, rgb: u32, alpha: f32) {
     if x < 0 || y < 0 || x >= c.w || y >= c.h || alpha <= 0.0 {
         return;
     }
@@ -259,12 +277,12 @@ fn blend(c: &mut Canvas, x: i32, y: i32, rgb: u32, alpha: f32) {
     c.pixels[i] = (out_a << 24) | ch(16) | ch(8) | ch(0);
 }
 
-fn text_width(text: &str, px: f32) -> i32 {
+pub(crate) fn text_width(text: &str, px: f32) -> i32 {
     text.chars().map(|ch| font().metrics(ch, px).advance_width).sum::<f32>().ceil() as i32
 }
 
 /// Shortens a name with "…" until it fits the given width.
-fn fit(name: &str, px: f32, room: i32) -> String {
+pub(crate) fn fit(name: &str, px: f32, room: i32) -> String {
     if text_width(name, px) <= room {
         return name.to_string();
     }
@@ -280,7 +298,7 @@ fn fit(name: &str, px: f32, room: i32) -> String {
 }
 
 /// Draws text starting at `x`, vertically centred on `mid` by the height of capital letters.
-fn draw_text(c: &mut Canvas, text: &str, x: i32, mid: f32, px: f32, rgb: u32) {
+pub(crate) fn draw_text(c: &mut Canvas, text: &str, x: i32, mid: f32, px: f32, rgb: u32) {
     let f = font();
     let cap = f.metrics('H', px).height as f32;
     let baseline = (mid + cap / 2.0).round() as i32;
@@ -302,7 +320,7 @@ fn draw_text(c: &mut Canvas, text: &str, x: i32, mid: f32, px: f32, rgb: u32) {
 }
 
 /// Scales the icon to fit a square of `size` pixels, keeping its shape, and draws it centred.
-fn draw_icon(c: &mut Canvas, icon: &Icon, x: i32, y: i32, size: i32) {
+pub(crate) fn draw_icon(c: &mut Canvas, icon: &Icon, x: i32, y: i32, size: i32) {
     let scale = size as f32 / icon.w.max(icon.h) as f32;
     let (dw, dh) = (((icon.w as f32 * scale).round() as i32).max(1), ((icon.h as f32 * scale).round() as i32).max(1));
     let (ox, oy) = (x + (size - dw) / 2, y + (size - dh) / 2);

@@ -7,6 +7,7 @@ use crate::lab::{LabSetup, LabSummary};
 use crate::peek::PeekKey;
 use crate::raid::{self, RaidInputs, RaidSummary};
 use crate::rarity::RarityFilter;
+use crate::roulette::{RouletteInputs, RouletteSummary};
 use crate::timers::{TimerBoard, TimerId, TimerStatus};
 use crate::Balance;
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,10 @@ pub struct Settings {
     pub tax_timer: bool,
     /// Show the Raid page (decoder calculator).
     pub raid_page: bool,
+    /// Show the Roulette page (betting helper).
+    pub roulette_page: bool,
+    /// Read roulette wins and losses off the screen and move the ladder on by itself.
+    pub roulette_auto: bool,
     /// Collection tiers the player has hidden: left out of the set summary and the peek,
     /// and their items get no box unless a set still shown needs them.
     pub hidden_tiers: Vec<crate::collections::Tier>,
@@ -128,6 +133,8 @@ impl Default for Settings {
             pill_size: PillSize::Normal,
             tax_timer: true,
             raid_page: true,
+            roulette_page: true,
+            roulette_auto: true,
             hidden_tiers: vec![crate::collections::Tier::Basic, crate::collections::Tier::Additional],
             hidden_sets: Vec::new(),
         }
@@ -148,6 +155,8 @@ pub struct AppState {
     pub jail: JailInputs,
     /// Raid plan and owned decoders for the Raid page.
     pub raid: RaidInputs,
+    /// Roulette helper setup and the session at the table.
+    pub roulette: RouletteInputs,
     /// How long the Cargo Workbench timer runs, in minutes. Opening time depends on the
     /// cargo (community figures: 30 minutes for most, 60 for safes) and on tools whose
     /// bonuses are not known, so the user sets it.
@@ -225,6 +234,7 @@ impl Default for AppState {
             lab: LabSetup::default(),
             jail: JailInputs::default(),
             raid: RaidInputs::default(),
+            roulette: RouletteInputs::default(),
             workbench_minutes: 30,
             tax_minutes: 60,
             grow_rooms: Vec::new(),
@@ -245,6 +255,7 @@ pub struct Summary {
     pub lab: LabSummary,
     pub jail: JailSummary,
     pub raid: RaidSummary,
+    pub roulette: RouletteSummary,
 }
 
 impl AppState {
@@ -282,6 +293,7 @@ impl AppState {
             self.timers.reset(&TimerId::Tax);
         }
         self.raid.sanitize(&b);
+        self.roulette.sanitize();
         self.grow_rooms.truncate(MAX_GROW_ROOMS);
         for r in &mut self.grow_rooms {
             r.name = clean_name(&r.name).unwrap_or_else(|| format!("Grow room {}", r.id));
@@ -356,7 +368,7 @@ impl AppState {
     pub fn summary(&self, b: &Balance) -> Summary {
         let grow = grow::summarize(self.grow_rooms.iter().map(|r| (r.id, r.tables.as_slice())), b);
         let jail = jail::summarize(&self.jail, grow.bush_value, b);
-        Summary { lab: self.lab.summary(b), jail, grow, raid: raid::summarize(&self.raid, b) }
+        Summary { lab: self.lab.summary(b), jail, grow, raid: raid::summarize(&self.raid, b), roulette: self.roulette.summary() }
     }
 
     /// Time from a harvest until the given grow room is ready again (see `grow::room_secs`).

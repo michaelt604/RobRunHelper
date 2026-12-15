@@ -6,10 +6,11 @@
 //! different places, change at different moments and can be switched off apart.
 //!
 //! Each timer's icon is read from the player's own game install (see `gameart`). A PNG
-//! named `icons/<grow|reactor|freezer|workbench|tax>.png` in the app's config folder
+//! named `icons/<grow|reactor|freezer|workbench|tax|roulette>.png` in the app's config folder
 //! replaces it; without either a plain coloured marker is drawn.
 
 use rob_run_core::pills::{Icon, Icons, Pill, PillKind};
+use rob_run_core::roulette_hud::Panel;
 use rob_run_core::state::PillSize;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,8 @@ mod windows;
 
 pub struct Shared {
     pub pills: Vec<Pill>,
+    /// The roulette panel, shown instead of the pills while at the table.
+    pub panel: Option<Panel>,
     pub size: PillSize,
     pub game_pid: Option<u32>,
     pub icons: Icons,
@@ -34,7 +37,13 @@ pub struct Hud {
 
 impl Hud {
     pub fn start(config_dir: &Path) -> Self {
-        let shared = Arc::new(Mutex::new(Shared { pills: Vec::new(), size: PillSize::Normal, game_pid: None, icons: load_icons(&config_dir.join("icons")) }));
+        let shared = Arc::new(Mutex::new(Shared {
+            pills: Vec::new(),
+            panel: None,
+            size: PillSize::Normal,
+            game_pid: None,
+            icons: load_icons(&config_dir.join("icons")),
+        }));
         Self {
             icons_dir: Arc::new(config_dir.join("icons")),
             #[cfg(windows)]
@@ -61,13 +70,14 @@ impl Hud {
 
     /// Replaces what is shown. Does nothing when the pills are the same as before,
     /// so calling it every second costs next to nothing while no timer runs.
-    pub fn set_pills(&self, pills: Vec<Pill>, size: PillSize) {
+    pub fn set_pills(&self, pills: Vec<Pill>, panel: Option<Panel>, size: PillSize) {
         {
             let mut sh = self.shared.lock().unwrap();
-            if sh.pills == pills && sh.size == size {
+            if sh.pills == pills && sh.panel == panel && sh.size == size {
                 return;
             }
             sh.pills = pills;
+            sh.panel = panel;
             sh.size = size;
         }
         self.sync();

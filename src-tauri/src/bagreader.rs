@@ -52,7 +52,7 @@ impl BagReader {
 }
 
 #[cfg(windows)]
-fn recognise(engine: &windows::Media::Ocr::OcrEngine, bgra: &[u8], w: i32, h: i32) -> windows::core::Result<Vec<Word>> {
+pub(crate) fn recognise(engine: &windows::Media::Ocr::OcrEngine, bgra: &[u8], w: i32, h: i32) -> windows::core::Result<Vec<Word>> {
     use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Security::Cryptography::CryptographicBuffer;
 

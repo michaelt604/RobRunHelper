@@ -9,6 +9,7 @@
 use super::Shared;
 use rob_run_core::grid::Rect;
 use rob_run_core::pills::{self, Pill};
+use rob_run_core::roulette_hud::{self, Panel};
 use rob_run_core::state::PillSize;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -53,7 +54,7 @@ struct Local {
     tracking: bool,
     shown: bool,
     /// What is on screen now, to skip repainting when nothing changed.
-    drawn: Option<(Vec<Pill>, PillSize, Rect)>,
+    drawn: Option<(Vec<Pill>, Option<Panel>, PillSize, Rect)>,
 }
 
 static CTX: OnceLock<Ctx> = OnceLock::new();
@@ -133,14 +134,14 @@ unsafe fn hide(hwnd: HWND, local: &mut Local) {
 /// Brings the window in line with the timers and with where the game window is.
 unsafe fn refresh(hwnd: HWND) {
     let Some(ctx) = CTX.get() else { return };
-    let (pid, list, size) = {
+    let (pid, list, panel, size) = {
         let sh = ctx.shared.lock().unwrap();
-        (sh.game_pid, sh.pills.clone(), sh.size)
+        (sh.game_pid, sh.pills.clone(), sh.panel.clone(), sh.size)
     };
     let mut local = ctx.local.lock().unwrap();
 
     // Only follow the game window while there is something to show.
-    let wanted = pid.is_some() && !list.is_empty();
+    let wanted = pid.is_some() && (!list.is_empty() || panel.is_some());
     if wanted != local.tracking {
         if wanted {
             SetTimer(Some(hwnd), TIMER_TRACK, TRACK_MS, None);
@@ -164,13 +165,17 @@ unsafe fn refresh(hwnd: HWND) {
         hide(hwnd, &mut local);
         return;
     };
-    if local.drawn.as_ref().is_some_and(|(p, s, c)| *p == list && *s == size && *c == client) {
+    if local.drawn.as_ref().is_some_and(|(p, r, s, c)| *p == list && *r == panel && *s == size && *c == client) {
         return;
     }
 
     let canvas = {
         let sh = ctx.shared.lock().unwrap();
-        pills::render(&list, client.w, client.h, size, &sh.icons)
+        // At the roulette table its panel takes the timers' place.
+        match &panel {
+            Some(p) => roulette_hud::render(p, client.w, client.h, size),
+            None => pills::render(&list, client.w, client.h, size, &sh.icons),
+        }
     };
     let Some(canvas) = canvas else {
         hide(hwnd, &mut local);
@@ -207,7 +212,7 @@ unsafe fn refresh(hwnd: HWND) {
                 // Stay above the game without taking focus.
                 let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
-            local.drawn = Some((list, size, client));
+            local.drawn = Some((list, panel, size, client));
             SelectObject(mem, old);
         }
         let _ = DeleteObject(bitmap.into());

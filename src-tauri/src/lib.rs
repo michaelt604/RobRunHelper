@@ -17,6 +17,7 @@ mod pc;
 mod peek;
 mod probe;
 mod report;
+mod roulettewatch;
 mod runlog;
 mod store;
 mod tray;
@@ -56,6 +57,8 @@ pub struct AppCtx {
     pub exclusive_fullscreen: AtomicBool,
     /// On-screen timers hidden with Alt+G until it is pressed again. Not saved.
     pub pills_hidden: AtomicBool,
+    /// When the log last said the roulette table was used (wall ms), 0 when not since the last map load.
+    pub roulette_used: std::sync::atomic::AtomicU64,
     /// The newer version the last check found, if any.
     pub update_available: Mutex<Option<String>>,
 }
@@ -165,12 +168,14 @@ impl AppCtx {
 
     /// Brings the on-screen timers up to date with the timers and settings.
     pub fn refresh_hud(&self) {
-        let (pills, size) = {
+        let (pills, panel, size) = {
             let state = self.state.lock().unwrap();
-            let pills = if self.pills_hidden.load(Ordering::Relaxed) { Vec::new() } else { rob_run_core::pills::pills(&state, wall_ms()) };
-            (pills, state.settings.pill_size)
+            let hidden = self.pills_hidden.load(Ordering::Relaxed);
+            let panel = if hidden { None } else { rob_run_core::roulette_hud::panel(&state) };
+            let pills = if hidden || panel.is_some() { Vec::new() } else { rob_run_core::pills::pills(&state, wall_ms()) };
+            (pills, panel, state.settings.pill_size)
         };
-        self.hud.set_pills(pills, size);
+        self.hud.set_pills(pills, panel, size);
     }
 
     pub fn save(&self) {
@@ -233,6 +238,7 @@ pub fn run() {
             commands::item_icons,
             commands::container_rename,
             commands::container_forget,
+            commands::roulette,
             runlog::runs_load,
             runlog::runs_clear,
             runlog::recap_show,
@@ -289,6 +295,7 @@ pub fn run() {
                 game_log_found: AtomicBool::new(false),
                 exclusive_fullscreen: AtomicBool::new(false),
                 pills_hidden: AtomicBool::new(false),
+                roulette_used: std::sync::atomic::AtomicU64::new(0),
                 update_available: Mutex::new(None),
             });
 
@@ -297,6 +304,7 @@ pub fn run() {
             watchdog::spawn(handle.clone());
             runlog::spawn(handle.clone());
             peek::spawn(handle.clone());
+            roulettewatch::spawn(handle.clone());
             if !hidden {
                 tray::open_main(&handle);
             }
