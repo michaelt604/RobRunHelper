@@ -64,8 +64,7 @@ impl GrowTable {
         Self { pots: vec![None; b.pots_per_table], ..Default::default() }
     }
 
-    /// Total growth speed bonus. ASSUMPTION: the three bonuses add up
-    /// (12% + 14% + 24% = 50% faster), they do not multiply.
+    /// Total growth time cut. The three upgrades add up (12% + 14% + 24% = 50%).
     pub fn bonus(&self, b: &Balance) -> f64 {
         let mut s = 0.0;
         if self.fan {
@@ -80,8 +79,12 @@ impl GrowTable {
         s
     }
 
+    /// Each upgrade takes its percentage off the base time: every upgrade fitted is
+    /// 60 min x (1 - 0.50) = 30 min, which Michael confirmed in game (2026-12-15).
+    /// Partial sets follow the same rule (e.g. UV Lamp alone: 60 x 0.76 = 45.6 min),
+    /// not confirmed in game.
     pub fn grow_secs(&self, b: &Balance) -> f64 {
-        b.grow_base_min * 60.0 / (1.0 + self.bonus(b))
+        b.grow_base_min * 60.0 * (1.0 - self.bonus(b)).max(0.05)
     }
 
     pub fn summary(&self, b: &Balance) -> TableSummary {
@@ -149,14 +152,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_upgrades_make_a_table_fifty_percent_faster() {
+    fn all_upgrades_halve_the_grow_time_to_30_minutes() {
         let b = Balance::default();
         let mut t = GrowTable::empty(&b);
         assert_eq!(t.grow_secs(&b), 3600.0);
         t.fan = true;
         t.water_pump = true;
         t.uv_lamp = true;
-        assert!((t.grow_secs(&b) - 2400.0).abs() < 1e-6);
+        assert!((t.grow_secs(&b) - 1800.0).abs() < 1e-6);
+        t.fan = false;
+        t.water_pump = false;
+        assert!((t.grow_secs(&b) - 3600.0 * 0.76).abs() < 1e-6);
     }
 
     #[test]
