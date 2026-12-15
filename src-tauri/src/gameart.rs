@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// Bumped when what is built here changes, so older caches are rebuilt.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Counts finished builds, so the overlay knows to load the new thumbnails.
@@ -68,6 +68,32 @@ const RAID_ICONS: [(&str, &str); 16] = [
     ("workshop-building-1", "workshop_building_1"),
     ("narco-farm-1", "narco_farm_1"),
     ("meth-lab-1", "meth_lab_1"),
+];
+
+/// Jail time page pictures for owned things. Looked up both as sprite names and as item
+/// ids, since the game names some pictures one way and some the other.
+const JAIL_ICONS: [(&str, &str); 21] = [
+    ("fuse-2", "defense_module_2"),
+    ("fuse-3", "defense_module_3"),
+    ("carlift_1", "carlift_1"),
+    ("helicopter_garage_1", "helicopter_garage_1"),
+    ("location_alarm_1", "location_alarm_1"),
+    ("personal_alarm_1", "personal_alarm_1"),
+    ("clan_alarm_1", "clan_alarm_1"),
+    ("plot_sale_1", "plot_sale_1"),
+    ("plot_sale_2", "plot_sale_2"),
+    ("plot_sale_3", "plot_sale_3"),
+    ("settlement_sale_1", "settlement_sale_1"),
+    ("settlement_sale_2", "settlement_sale_2"),
+    ("settlement_sale_3", "settlement_sale_3"),
+    ("fukurou_tensa", "fukurou_tensa"),
+    ("royal_e", "royal_e"),
+    ("longhorn_wild", "longhorn_wild"),
+    ("buletti_soltempra", "buletti_soltempra"),
+    ("longhorn_van", "longhorn_van"),
+    ("longhorn_titan", "longhorn_titan"),
+    ("royal_j", "royal_j"),
+    ("romanov_r8", "romanov_r8"),
 ];
 
 pub fn init(config_dir: &Path) {
@@ -185,15 +211,15 @@ fn build(bundles: &Path, dir: &Path) -> Result<(), String> {
     let templates = icons::build_templates(bundles, rob_run_core::vision::CANONICAL_SLOT)?;
     write(&dir.join("templates.bin"), &templates)?;
 
-    let sprites: Vec<&str> = PAGE_ICONS.iter().map(|p| p.1).chain([TAX_ICON.1]).collect();
-    let items: Vec<&str> = TIMER_ICONS.iter().chain(&RAID_ICONS).map(|p| p.1).collect();
+    let sprites: Vec<&str> = PAGE_ICONS.iter().chain(&JAIL_ICONS).map(|p| p.1).chain([TAX_ICON.1]).collect();
+    let items: Vec<&str> = TIMER_ICONS.iter().chain(&RAID_ICONS).chain(&JAIL_ICONS).map(|p| p.1).collect();
     let found = icons::pictures(bundles, &sprites, &items)?;
     for (file, name) in TIMER_ICONS.iter().chain([&TAX_ICON]) {
         if let Some(icon) = found.get(*name) {
             write(&dir.join(format!("{file}.png")), &png(&icons::fit(icon, 64))?)?;
         }
     }
-    for (file, name) in PAGE_ICONS.iter().chain(&RAID_ICONS) {
+    for (file, name) in PAGE_ICONS.iter().chain(&RAID_ICONS).chain(&JAIL_ICONS) {
         if let Some(icon) = found.get(*name) {
             write(&ui.join(format!("{file}.png")), &png(&icons::fit(icon, 128))?)?;
         }

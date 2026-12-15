@@ -47,7 +47,7 @@ fn main() {
             state.jail.apply_read(seen.iter().map(|(k, v)| (*k, *v)), now_ms - 120_000);
         }
     }
-    for (id, n) in [("trailer", 1), ("mesh_fence", 6), ("electronic_fuse_uncommon", 4), ("electronic_fuse_epic", 2), ("alarm_system_owner_only", 1), ("small_rack", 3), ("medium_rack", 2)] {
+    for (id, n) in [("trailer", 1), ("mesh_fence", 1), ("electronic_fuse_epic", 6), ("alarm_system_owner_only", 1), ("small_rack", 1), ("medium_rack", 1)] {
         state.jail.owned.insert(id.into(), n);
     }
     state.jail.cash = 1_398_637.0;

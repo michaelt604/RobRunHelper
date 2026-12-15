@@ -236,7 +236,25 @@ nav[hidden] { display: none; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
 .stack-s { display: flex; flex-direction: column; gap: 6px; }
 .stack-s .hd { font-size: 17px; color: var(--muted); }
-.ships { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
-.tog.ship { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; }
-.tog.ship .muted { font-size: 15px; }
-.sw[aria-expanded] { min-height: 44px; }
+.btabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.btab { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 3px; border: 1px solid transparent; background: var(--inset); color: var(--muted); cursor: pointer; text-align: left; }
+.btab[aria-pressed="true"] { border-color: var(--gold); color: var(--text); }
+.btab .bar { height: 3px; }
+.slines { columns: 260px; column-gap: 12px; }
+.sline { display: flex; flex-direction: column; gap: 3px; break-inside: avoid; margin-bottom: 14px; }
+.sline > .row { font-size: 13px; padding: 0 2px 2px; }
+.snode { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border-radius: 3px; border: 1px solid transparent; background: #2b2c29; color: #77766f; cursor: pointer; text-align: left; font-size: 13px; }
+.snode .lv { width: 18px; flex: none; font-size: 11px; opacity: 0.8; }
+.snode .num { font-size: 15px; }
+.snode.next { color: var(--text); border-color: #55564f; background: #232421; }
+.snode.done { background: #9a9993; color: #151614; border-color: #9a9993; }
+.snode.done .muted { color: #2b2c29; }
+.snode:hover { border-color: var(--text); }
+.osecs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px 20px; }
+.osec { display: flex; flex-direction: column; gap: 8px; }
+.osec .hd { font-size: 17px; color: var(--muted); }
+.card > .osec { margin-top: 8px; }
+.otiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.tier.own { font-size: 13px; color: var(--muted); }
+.tier.own .art { height: 64px; margin-bottom: 4px; }
+.tier.own[aria-pressed="true"] { color: var(--text); }

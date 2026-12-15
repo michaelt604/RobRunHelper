@@ -417,9 +417,27 @@ const OWNED: [string, string][] = [["base", "Base"], ["security", "Fuses and ala
   ["titles", "Land and settlement titles"], ["production", "Grow room and lab"], ["furniture", "Furniture"]];
 /// Colours and names of the jail time sources, in the order of `summary.jail.parts`.
 const JAIL_COLOURS = ["#F2B72E", "#ECEBE6", "#60DC80", "#C48CFF", "#E07F7F", "#7FB0E0", "#5C8FC2", "#D9A25F", "#9FD39F", "#B9A0D9", "#A9A89F"];
-const JAIL_NAMES = ["Shipments researched", "Cash", "Grow room bushes", ...OWNED.map((o) => o[1]), "Other"];
+const JAIL_NAMES = ["Shipments", "Cash", "Grow room bushes", ...OWNED.map((o) => o[1]), "Other"];
 let jailBranch = "Construction";
-let jailOpen = new Set<string>(["base", "security", "cars"]);
+const FUSES = ["electronic_fuse_uncommon", "electronic_fuse_epic", "electronic_fuse_legendary"];
+/// Pick-one groups: owning one of them means owning none of the others.
+const OWN_GROUPS: Record<string, string[]> = {
+  home: ["trailer", "small_house"], fence: ["mesh_fence", "metal_fence", "concrete_fence"], fuse: FUSES,
+  alarm: ["alarm_system_whole_location", "alarm_system_owner_only", "clan_alarm_system"], garage: ["car_lift", "car_garage", "large_car_garage"],
+  land: ["land_plot_title_district_1", "land_plot_title_district_2", "land_plot_title_district_3"],
+  settle: ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"],
+};
+/// Game pictures for owned things, by shipment id (file names in the app's game-art folder).
+const OWN_ART: Record<string, string> = {
+  trailer: "home-1", small_house: "home-2", mesh_fence: "wall-2", metal_fence: "wall-3", concrete_fence: "wall-4",
+  electronic_fuse_uncommon: "fuse", electronic_fuse_epic: "fuse-2", electronic_fuse_legendary: "fuse-3",
+  alarm_system_whole_location: "location_alarm_1", alarm_system_owner_only: "personal_alarm_1", clan_alarm_system: "clan_alarm_1",
+  car_lift: "carlift_1", car_garage: "car-garage-1", large_car_garage: "car-garage-2", workshop: "workshop-building-1", warehouse: "storage-building-1", helipad: "helicopter_garage_1",
+  land_plot_title_district_1: "plot_sale_1", land_plot_title_district_2: "plot_sale_2", land_plot_title_district_3: "plot_sale_3",
+  settlement_title_district_1: "settlement_sale_1", settlement_title_district_2: "settlement_sale_2", settlement_title_district_3: "settlement_sale_3",
+  fukurou_tensa: "fukurou_tensa", royal_e: "royal_e", longhorn_wild: "longhorn_wild", buletti_soltempra: "buletti_soltempra",
+  longhorn_van: "longhorn_van", longhorn_titan: "longhorn_titan", royal_j: "royal_j", romanov_r8: "romanov_r8",
+};
 
 /// Shipments researched, with what each needs; or not, with everything that needs it.
 function research(j: AppState["jail"], id: string, on: boolean) {
@@ -436,23 +454,67 @@ function pageJail(): string {
   const reads = snap.state.settings.read_shipments;
   const status = !reads ? "Tick what you have researched." : j.read_ms ? `Read from the game ${ago(j.read_ms)}.` : "Open the shipments screen in game and this fills itself in.";
   const branchTabs = BRANCHES.map((b) => {
-    const all = SHIPMENTS.filter((x) => x.branch === b);
-    return tog(`${b} <span class="muted">${all.filter((x) => done.has(x.id)).length}/${all.length}</span>`, b === jailBranch, "jail-branch", `data-k="${b}"`);
+    const all = SHIPMENTS.filter((x) => x.branch === b), n = all.filter((x) => done.has(x.id)).length;
+    return `<button class="btab" aria-pressed="${b === jailBranch}" data-a="jail-branch" data-k="${b}"><span class="row"><span>${b}</span><span class="muted num">${n}/${all.length}</span></span>
+      <span class="bar plain"><div style="width:${(100 * n) / all.length}%"></div></span></button>`;
   }).join("");
-  const chips = SHIPMENTS.filter((x) => x.branch === jailBranch).sort((a, b) => a.level - b.level || a.research - b.research).map((x) =>
-    `<button class="tog ship" aria-pressed="${done.has(x.id)}" data-a="jail-ship" data-k="${x.id}"><span>${x.name}</span><span class="muted num">${x.research ? money(x.research) : "free"}</span></button>`).join("");
-  // Only what has been researched can be bought, so list that once anything is.
-  const listed = (x: Shipment) => !!x.owned && (done.size === 0 || done.has(x.id) || (j.owned[x.id] ?? 0) > 0);
-  const groups = OWNED.map(([g, label], gi) => {
-    const items = SHIPMENTS.filter((x) => x.owned === g && listed(x));
-    if (!items.length) return "";
-    const n = items.reduce((a, x) => a + (j.owned[x.id] ?? 0), 0), open = jailOpen.has(g);
-    const rows = open ? items.map((x) => { const c = j.owned[x.id] ?? 0; return `<div class="row field"><span class="grow"><span>${x.name}</span><span class="muted">${money(x.buy)} each</span></span><span class="step">
-      <button class="btn" aria-label="Fewer ${x.name}" data-a="jail-own" data-k="${x.id}" data-n="-1" ${c ? "" : "disabled"}>−</button><span class="num">${c}</span>
-      <button class="btn" aria-label="More ${x.name}" data-a="jail-own" data-k="${x.id}" data-n="1">+</button></span></div>`; }).join("") : "";
-    const fill = open && g === "production" ? `<button class="btn" data-a="jail-fill-prod">Copy from Grow room and Chem Lab</button>` : "";
-    return `<button class="sw" aria-expanded="${open}" data-a="jail-group" data-k="${g}"><span class="mid wrap">${dot(3 + gi)}<span>${label}</span></span><span class="muted num">${n ? `${n} · ${money(s.parts[3 + gi])}` : ""} ${open ? "▴" : "▾"}</span></button>${rows}${fill}`;
+  // The branch as the game draws it: one research line per starting shipment, each
+  // shipment under the one it needs. Researched ones are lit like the game's tiles.
+  const inBranch = SHIPMENTS.filter((x) => x.branch === jailBranch);
+  const node = (x: Shipment, depth: number): string => {
+    const state = done.has(x.id) ? "done" : !x.requires || done.has(x.requires) ? "next" : "locked";
+    const kids = inBranch.filter((k) => k.requires === x.id).map((k) => node(k, depth + 1)).join("");
+    const need = x.sentence ? `<span class="muted">${x.sentence} yrs</span>` : "";
+    return `<button class="snode ${state}" style="margin-left:${depth * 14}px" aria-pressed="${state === "done"}" data-a="jail-ship" data-k="${x.id}"
+      title="${state === "done" ? "Researched" : state === "next" ? "Can be researched next" : "Needs the one above first"}">
+      <span class="lv">${ROMAN[x.level - 1] ?? ""}</span><span class="grow">${x.name}</span>${need}<span class="num">${x.research ? money(x.research) : "free"}</span></button>${kids}`;
+  };
+  const lines = inBranch.filter((x) => !x.requires).map((root) => {
+    const sub = (id: string): Shipment[] => inBranch.filter((k) => k.requires === id).flatMap((k) => [k, ...sub(k.id)]);
+    const all = [root, ...sub(root.id)], n = all.filter((x) => done.has(x.id)).length;
+    return `<div class="sline"><div class="row muted"><span>${root.name.replace(/ · .*/, "")}</span><span class="num">${n}/${all.length}</span></div>${node(root, 0)}</div>`;
   }).join("");
+  const branchValue = inBranch.filter((x) => done.has(x.id)).reduce((t, x) => t + x.research, 0);
+  // Only what has been researched can be bought, so offer that once anything is.
+  const can = (id: string) => done.size === 0 || done.has(id) || (j.owned[id] ?? 0) > 0;
+  const has = (id: string) => (j.owned[id] ?? 0) > 0;
+  const name = (id: string) => SHIP.get(id)?.name.replace(/ · /, " ") ?? id;
+  /// A picture tile that is on or off. `one` names the pick-one group it belongs to.
+  const tile = (id: string, label: string, one = "", cls = "") =>
+    `<button class="tier own ${cls}" aria-pressed="${has(id)}" data-a="jail-pick" data-k="${id}" data-g="${one}" title="${name(id)} · ${money(SHIP.get(id)?.buy ?? 0)}">
+      <span class="art">${icon(OWN_ART[id] ?? "")}</span><span>${label}</span></button>`;
+  const section = (title: string, ids: string[], body: (ids: string[]) => string, part = -1) => {
+    const shown = ids.filter(can);
+    if (!shown.length) return "";
+    const value = part >= 0 ? s.parts[part] : shown.reduce((a, id) => a + (j.owned[id] ?? 0) * (SHIP.get(id)?.buy ?? 0) * 0.4, 0);
+    return `<div class="osec"><div class="row"><span class="hd">${title}</span><span class="muted num">${value ? money(value) : ""}</span></div>${body(shown)}</div>`;
+  };
+  const pick = (ids: string[], labels: Record<string, string>, group: string, rar = false) =>
+    `<div class="otiles">${ids.map((id, i) => tile(id, labels[id] ?? name(id), group, rar ? `t${i + 1}` : "")).join("")}</div>`;
+  const many = (ids: string[], short: (id: string) => string = name) => `<div class="otiles">${ids.map((id) => tile(id, short(id))).join("")}</div>`;
+  const toggles = (ids: string[]) => `<div class="wrap">${ids.map((id) => tog(name(id), has(id), "jail-pick", `data-k="${id}" title="${money(SHIP.get(id)?.buy ?? 0)}"`)).join("")}</div>`;
+  const fuseLevel = FUSES.find(has);
+  const fuses = section("Fuses", FUSES, (ids) => pick(ids, { electronic_fuse_uncommon: "Uncommon", electronic_fuse_epic: "Epic", electronic_fuse_legendary: "Legendary" }, "fuse", true) +
+    (fuseLevel ? `<div class="row"><span>How many</span><span class="step">
+      <button class="btn" aria-label="Fewer fuses" data-a="jail-own" data-k="${fuseLevel}" data-n="-1">−</button><span class="num">${j.owned[fuseLevel]}</span>
+      <button class="btn" aria-label="More fuses" data-a="jail-own" data-k="${fuseLevel}" data-n="1">+</button></span></div>` : ""));
+  const prod = SHIPMENTS.filter((x) => x.owned === "production").map((x) => x.id);
+  const groups = [
+    section("Home", ["trailer", "small_house"], (ids) => pick(ids, {}, "home")),
+    section("Fence", ["mesh_fence", "metal_fence", "concrete_fence"], (ids) => pick(ids, { mesh_fence: "Mesh", metal_fence: "Metal", concrete_fence: "Concrete" }, "fence")),
+    fuses,
+    section("Alarm", ["alarm_system_whole_location", "alarm_system_owner_only", "clan_alarm_system"], (ids) => pick(ids, { alarm_system_whole_location: "Whole location", alarm_system_owner_only: "Owner only", clan_alarm_system: "Clan" }, "alarm")),
+    section("Garage", ["car_lift", "car_garage", "large_car_garage"], (ids) => pick(ids, {}, "garage")),
+    section("Buildings", ["workshop", "warehouse", "helipad"], (ids) => many(ids)),
+    section("Land plot", ["land_plot_title_district_1", "land_plot_title_district_2", "land_plot_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "land")),
+    section("Settlement title", ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "settle")),
+  ].filter(Boolean).join("");
+  const wide = [
+    section("Cars", SHIPMENTS.filter((x) => x.owned === "cars").map((x) => x.id), (ids) => many(ids), 5),
+    section("Car parts", SHIPMENTS.filter((x) => x.owned === "car_parts").map((x) => x.id), toggles, 6),
+    section("Grow room and lab", prod, (ids) => toggles(ids) + `<div><button class="btn" data-a="jail-fill-prod">Copy from Grow room and Chem Lab</button></div>`, 8),
+    section("Furniture", SHIPMENTS.filter((x) => x.owned === "furniture").map((x) => x.id), toggles, 9),
+  ].filter(Boolean).join("");
   const next = s.capped ? "At the 40 year cap." : `${money(s.to_next_year ?? 0)} more adds a year.`;
   const total = s.parts.reduce((a, b) => a + b, 0) || 1;
   const bar = s.parts.map((v, i) => v > 0 ? `<div style="width:${(100 * v) / total}%;background:${JAIL_COLOURS[i]}" title="${JAIL_NAMES[i]} ${money(v)}"></div>` : "").join("");
@@ -460,10 +522,11 @@ function pageJail(): string {
   return `<div class="split">
     <div class="main">
       <section class="card"><div class="row"><h2>Shipments researched</h2><span class="muted">${status}</span></div>
-        <div class="wrap">${branchTabs}</div>
-        <div class="ships">${chips}</div>
-        <div class="muted">Research price counts in full. Ticking one ticks what it needs.</div></section>
-      <section class="card"><h2>What you own <span class="muted">counts at 40% of price</span></h2>${groups}</section>
+        <div class="btabs">${branchTabs}</div>
+        <div class="row"><span class="hd">${jailBranch}</span><span class="muted">${money(branchValue)} counted in full</span></div>
+        <div class="slines">${lines}</div></section>
+      <section class="card"><h2>What you own <span class="muted">counts at 40% of price</span></h2>
+        <div class="osecs">${groups}</div>${wide}</section>
       <section class="card"><h2>Cash and the rest</h2>
         <label class="row"><span class="mid wrap">${dot(1)}<span>Cash <span class="muted">in full</span></span></span>
           <input type="number" min="0" step="10000" value="${j.cash}" data-c="jail" data-k="cash"></label>
@@ -754,7 +817,11 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
   "jail-branch": (d) => { jailBranch = d.k!; render(); },
   "jail-ship": (d) => edit((s) => research(s.jail, d.k!, !s.jail.researched.includes(d.k!))),
   "jail-own": (d) => edit((s) => { const n = Math.max(0, Math.min(999, (s.jail.owned[d.k!] ?? 0) + Number(d.n))); if (n) s.jail.owned[d.k!] = n; else delete s.jail.owned[d.k!]; }),
-  "jail-group": (d) => { if (!jailOpen.delete(d.k!)) jailOpen.add(d.k!); render(); },
+  "jail-pick": (d) => edit((s) => {
+    const o = s.jail.owned, id = d.k!, on = (o[id] ?? 0) > 0;
+    for (const other of OWN_GROUPS[d.g ?? ""] ?? []) delete o[other];
+    if (on) delete o[id]; else o[id] = 1;
+  }),
   "jail-fill-prod": () => edit(fillProduction),
   "tier-toggle": (d) => edit((s) => { const t = d.k as Tier, h = s.settings.hidden_tiers; s.settings.hidden_tiers = h.includes(t) ? h.filter((x) => x !== t) : [...h, t]; }),
   "tier-show": (d) => edit((s) => { s.settings.hidden_tiers = s.settings.hidden_tiers.filter((x) => x !== d.k); }),
