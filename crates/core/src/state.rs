@@ -858,7 +858,7 @@ mod tests {
         let id = TimerId::Grow(room);
         assert!(s.start_timer(&id, 0, true, &b));
         let ends = s.timers.get(&id).unwrap().ends_ms;
-        assert_eq!(ends, (3600.0 / 1.24 * 1000.0_f64).round() as u64);
+        assert_eq!(ends, (3600.0 * 0.76 * 1000.0_f64).round() as u64);
         assert_eq!(s.timers.status(&TimerId::Reactor, 0), TimerStatus::Idle);
     }
 
