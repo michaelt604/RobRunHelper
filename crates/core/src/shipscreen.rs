@@ -156,12 +156,19 @@ pub fn band(h: u32) -> (u32, u32) {
 
 /// True when the band from `band` shows the shipments tree's first row of tiles.
 pub fn band_looks_right(bgrx: &[u8], w: u32, h: u32) -> bool {
+    let (seen, all) = band_score(bgrx, w, h);
+    seen + 1 >= all
+}
+
+/// How many of the band's tiles look like shipment tiles, out of how many there are.
+/// For the log: a near miss means the screen is open but something reads it wrong.
+pub fn band_score(bgrx: &[u8], w: u32, h: u32) -> (usize, usize) {
     let (top, rows) = band(h);
-    let Some(v) = View::new(bgrx, w, h, top, rows) else {
-        return false;
-    };
     let row: Vec<_> = layout().iter().filter(|l| l.1 == b'A').collect();
-    row.iter().filter(|l| v.tile(l.1, l.2).is_some()).count() + 1 >= row.len()
+    let Some(v) = View::new(bgrx, w, h, top, rows) else {
+        return (0, row.len());
+    };
+    (row.iter().filter(|l| v.tile(l.1, l.2).is_some()).count(), row.len())
 }
 
 /// What the screen shows for each shipment whose tile could be read: `true` when

@@ -447,6 +447,9 @@ function fitCarParts(o: Record<string, number>) {
   }
 }
 const RARITY = ["Uncommon", "Epic", "Legendary"];
+const REACTORS = ["chemical_reactor_uncommon", "chemical_reactor_epic", "chemical_reactor_legendary"];
+const FREEZERS = ["industrial_freezer_uncommon", "industrial_freezer_epic", "industrial_freezer_legendary"];
+const TIER_LABEL: Record<string, string> = Object.fromEntries([...REACTORS, ...FREEZERS].map((id, i) => [id, RARITY[i % 3]]));
 /// Raid target behind each owned building, for its fuse places (Raid page numbers).
 const FUSE_HOLDERS: Record<string, string> = {
   trailer: "home_1", small_house: "home_2", mesh_fence: "wall_2", metal_fence: "wall_3", concrete_fence: "wall_4",
@@ -467,6 +470,8 @@ const OWN_GROUPS: Record<string, string[]> = {
   land: ["land_plot_title_district_1", "land_plot_title_district_2", "land_plot_title_district_3"],
   settle: ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"],
   car: CARS,
+  reactor: REACTORS,
+  freezer: FREEZERS,
 };
 /// Game pictures for owned things, by shipment id (file names in the app's game-art folder).
 const OWN_ART: Record<string, string> = {
@@ -602,7 +607,7 @@ function pageJail(): string {
   /// A picture tile that is on or off. `one` names the pick-one group it belongs to.
   const tile = (id: string, label: string, one = "", cls = "") =>
     `<button class="tier own ${cls}" aria-pressed="${has(id)}" data-a="jail-pick" data-k="${id}" data-g="${one}" title="${name(id)} · ${money(SHIP.get(id)?.buy ?? 0)}">
-      <span class="art">${icon(OWN_ART[id] ?? "")}</span><span>${label}</span></button>`;
+      <span class="art">${icon(OWN_ART[id] ?? `ship-${id.replace(/_/g, "-")}`)}${(j.owned[id] ?? 0) > 1 ? `<span class="cnt">×${j.owned[id]}</span>` : ""}</span><span>${label}</span></button>`;
   const section = (title: string, ids: string[], body: (ids: string[]) => string, part = -1) => {
     const shown = ids;
     const value = part >= 0 ? s.parts[part] : shown.reduce((a, id) => a + (j.owned[id] ?? 0) * (SHIP.get(id)?.buy ?? 0) * 0.4, 0);
@@ -611,13 +616,11 @@ function pageJail(): string {
   const pick = (ids: string[], labels: Record<string, string>, group: string, rar = false) =>
     `<div class="otiles">${ids.map((id, i) => tile(id, labels[id] ?? name(id), group, rar ? `t${i + 1}` : "")).join("")}</div>`;
   const many = (ids: string[], short: (id: string) => string = name) => `<div class="otiles">${ids.map((id) => tile(id, short(id))).join("")}</div>`;
-  const toggles = (ids: string[]) => `<div class="wrap">${ids.map((id) => tog(name(id), has(id), "jail-pick", `data-k="${id}" title="${money(SHIP.get(id)?.buy ?? 0)}"`)).join("")}</div>`;
   const fuseLevel = FUSES.find(has);
   const fuses = section("Fuses", FUSES, (ids) => pick(ids, { electronic_fuse_uncommon: "Uncommon", electronic_fuse_epic: "Epic", electronic_fuse_legendary: "Legendary" }, "fuse", true) +
     (fuseLevel ? `<div class="row"><span>How many</span><span class="step">
       <button class="btn" aria-label="Fewer fuses" data-a="jail-own" data-k="${fuseLevel}" data-n="-1">−</button><span class="num">${j.owned[fuseLevel]}</span>
       <button class="btn" aria-label="More fuses" data-a="jail-own" data-k="${fuseLevel}" data-n="1">+</button></span></div>` : ""));
-  const prod = SHIPMENTS.filter((x) => x.owned === "production").map((x) => x.id);
   const groups = [
     section("Home", ["trailer", "small_house"], (ids) => pick(ids, {}, "home")),
     section("Fence", ["mesh_fence", "metal_fence", "concrete_fence"], (ids) => pick(ids, { mesh_fence: "Mesh", metal_fence: "Metal", concrete_fence: "Concrete" }, "fence")),
@@ -628,6 +631,8 @@ function pageJail(): string {
     // The Romanov R8 is the helicopter: it goes with the helipad, not in the car slot.
     section("Helicopter", ["romanov_r8"], (ids) => many(ids)),
     section("Land plot", ["land_plot_title_district_1", "land_plot_title_district_2", "land_plot_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "land")),
+    section("Reactor", REACTORS, (ids) => pick(ids, TIER_LABEL, "reactor", true)),
+    section("Freezer", FREEZERS, (ids) => pick(ids, TIER_LABEL, "freezer", true)),
     section("Settlement title", ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "settle")),
   ].filter(Boolean).join("");
   const carId = CARS.find(has);
@@ -661,7 +666,9 @@ function pageJail(): string {
     ${menu ? `<div class="carmenu otiles">${menu}</div>` : ""}</div>`;
   const wide = [
     car,
-    section("Grow room and lab", prod, (ids) => toggles(ids) + `<div><button class="btn" data-a="jail-fill-prod">Copy from Grow room and Chem Lab</button></div>`, 8),
+    section("Grow room", ["grow_room", "grow_table", "fan", "water_pump", "uv_lamp"], (ids) => many(ids)),
+    section("Chem lab", ["chemical_laboratory", "lab_table", "laboratory_scales", "industrial_engine", "industrial_thermometer", "chemical_converter", "improved_evaporator", "quality_refrigerant"], (ids) => many(ids)),
+    `<div><button class="btn" data-a="jail-fill-prod">Copy from Grow room and Chem Lab pages</button></div>`,
   ].filter(Boolean).join("");
   const next = s.capped ? "At the 40 year cap." : `${money(s.to_next_year ?? 0)} more adds a year.`;
   const total = s.parts.reduce((a, b) => a + b, 0) || 1;

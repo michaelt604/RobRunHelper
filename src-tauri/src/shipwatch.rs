@@ -7,7 +7,7 @@
 use crate::gamewin::{capture, GameWindow};
 use crate::{log, wall_ms, AppCtx};
 use rob_run_core::grid::Rect;
-use rob_run_core::shipscreen::{band, band_looks_right, layout, middle_rect, read, tile_rect};
+use rob_run_core::shipscreen::{band, band_score, layout, middle_rect, read, tile_rect};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -22,6 +22,8 @@ pub fn spawn(app: AppHandle) {
 fn run(app: AppHandle) {
     let mut window = GameWindow::default();
     let mut last: Option<BTreeMap<&'static str, bool>> = None;
+    // When a near miss was last logged, so a screen that is almost read says so once a minute at most.
+    let mut noted = 0u64;
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let ctx = app.state::<AppCtx>();
@@ -41,7 +43,17 @@ fn run(app: AppHandle) {
             w: view.client.w,
             h: rows as i32,
         };
-        if !capture(strip).is_some_and(|b| band_looks_right(&b, w, h)) {
+        let Some(strip_px) = capture(strip) else {
+            last = None;
+            continue;
+        };
+        let (got, all) = band_score(&strip_px, w, h);
+        if got + 1 < all {
+            if got * 2 >= all && wall_ms().saturating_sub(noted) > 60_000 {
+                noted = wall_ms();
+                log::line(&format!("shipments screen? only {got} of {all} tiles in the bottom row look right at {w}x{h}"));
+                save_debug(&strip_px, w, rows);
+            }
             last = None;
             continue;
         }
@@ -50,6 +62,11 @@ fn run(app: AppHandle) {
             continue;
         };
         let Some(seen) = read(&bytes, w, h) else {
+            if wall_ms().saturating_sub(noted) > 60_000 {
+                noted = wall_ms();
+                log::line(&format!("shipments screen open at {w}x{h} but too few tiles could be read"));
+                save_debug(&bytes, w, h);
+            }
             last = None;
             continue;
         };
@@ -109,6 +126,13 @@ fn save_tiles(bgrx: &[u8], w: u32, h: u32) {
     }
     save_cut(bgrx, w, h, middle_rect(w, h), &dir.join("middle.png"));
     log::line(&format!("saved {saved} shipment tile pictures"));
+}
+
+/// Keeps one picture of a near miss next to the log, for working out what went wrong.
+fn save_debug(bgrx: &[u8], w: u32, h: u32) {
+    let Some(dir) = tiles_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    save_cut(bgrx, w, h, (0, 0, w as i32, h as i32), &dir.join("last-miss.png"));
 }
 
 fn save_cut(bgrx: &[u8], w: u32, h: u32, (x, y, cw, ch): (i32, i32, i32, i32), path: &std::path::Path) -> bool {
