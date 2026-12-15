@@ -286,7 +286,6 @@ impl AppState {
         }
         self.raid.sanitize(&b);
         self.jail.sanitize();
-        self.jail.sanitize();
         self.grow_rooms.truncate(MAX_GROW_ROOMS);
         for r in &mut self.grow_rooms {
             r.name = clean_name(&r.name).unwrap_or_else(|| format!("Grow room {}", r.id));
