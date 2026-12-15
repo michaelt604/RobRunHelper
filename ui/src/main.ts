@@ -4,6 +4,7 @@ import { pageRuns, startRecap } from "./runs";
 import { onNoteInput, postIssue, saveReport, statusCard, updateBadge } from "./health";
 import { pageSetup, setupGo, setupStep, SETUP_VERSION } from "./setup";
 import { enableTabDrag, isDragging, loadOrder } from "./taborder";
+import shipmentList from "../../crates/core/data/shipments.json";
 import type { AppState, Bush, GrowRoom, GrowTable, PeekKey, RaidTarget, RunsView, SetProgress, Snapshot, TableSummary, Tier, Tiers, TimerKey } from "./types";
 
 // The window is a thin view. All numbers come from the Rust side (crates/core);
@@ -406,37 +407,96 @@ function pageCollections(): string {
   </div>`;
 }
 
-const JAIL_FIELDS: [keyof AppState["jail"], string, string][] = [
-  ["shipments", "Shipments researched", "in full"], ["cash", "Cash and bank", "in full"], ["property", "Property and buildings", "at 40%"],
-  ["land", "Land plot", "at 40%"], ["cars", "Cars", "at 40%"], ["fuses", "Fuses", "at 40%"],
-];
+interface Shipment { id: string; name: string; branch: string; research: number; buy: number; level: number; sentence?: number; requires?: string; owned?: string }
+const SHIPMENTS = shipmentList as Shipment[];
+const SHIP = new Map(SHIPMENTS.map((x) => [x.id, x]));
+/// Branches in the order the game's shipments screen shows them, left to right.
+const BRANCHES = ["Documents", "Vehicles", "Construction", "Furnishings", "Weapons", "Production", "Gear", "Gadgets"];
+/// Groups of owned things, in the order of `summary.jail.parts` from its fourth entry.
+const OWNED: [string, string][] = [["base", "Base"], ["security", "Fuses and alarms"], ["cars", "Cars"], ["car_parts", "Car parts"],
+  ["titles", "Land and settlement titles"], ["production", "Grow room and lab"], ["furniture", "Furniture"]];
+/// Colours and names of the jail time sources, in the order of `summary.jail.parts`.
+const JAIL_COLOURS = ["#F2B72E", "#ECEBE6", "#60DC80", "#C48CFF", "#E07F7F", "#7FB0E0", "#5C8FC2", "#D9A25F", "#9FD39F", "#B9A0D9", "#A9A89F"];
+const JAIL_NAMES = ["Shipments researched", "Cash", "Grow room bushes", ...OWNED.map((o) => o[1]), "Other"];
+let jailBranch = "Construction";
+let jailOpen = new Set<string>(["base", "security", "cars"]);
 
-/// Colours of the jail time sources, in the order of `summary.jail.parts`.
-const JAIL_COLOURS = ["#F2B72E", "#ECEBE6", "#60DC80", "#C48CFF", "#7FB0E0", "#E07F7F", "#A9A89F"];
-const JAIL_PART: Record<string, number> = { shipments: 0, cash: 1, property: 3, land: 4, cars: 5, fuses: 6 };
+/// Shipments researched, with what each needs; or not, with everything that needs it.
+function research(j: AppState["jail"], id: string, on: boolean) {
+  const set = new Set(j.researched);
+  const add = (i?: string) => { for (let x = i ? SHIP.get(i) : undefined; x && !set.has(x.id); x = x.requires ? SHIP.get(x.requires) : undefined) set.add(x.id); };
+  const drop = (i: string) => { if (set.delete(i)) SHIPMENTS.filter((x) => x.requires === i).forEach((x) => drop(x.id)); };
+  if (on) add(id); else drop(id);
+  j.researched = [...set];
+}
 
 function pageJail(): string {
-  const j = snap.state.jail, s = snap.summary.jail;
+  const j = snap.state.jail, s = snap.summary.jail, done = new Set(j.researched);
   const dot = (i: number) => `<span class="dot" aria-hidden="true" style="background:${JAIL_COLOURS[i]}"></span>`;
-  const fields = JAIL_FIELDS.map(([k, label, help]) =>
-    `<label class="row"><span class="mid wrap">${dot(JAIL_PART[k])}<span>${label} <span class="muted">${help}</span></span></span>
-      <input type="number" min="0" step="5000" value="${j[k]}" data-c="jail" data-k="${k}"></label>`).join("");
+  const reads = snap.state.settings.read_shipments;
+  const status = !reads ? "Tick what you have researched." : j.read_ms ? `Read from the game ${ago(j.read_ms)}.` : "Open the shipments screen in game and this fills itself in.";
+  const branchTabs = BRANCHES.map((b) => {
+    const all = SHIPMENTS.filter((x) => x.branch === b);
+    return tog(`${b} <span class="muted">${all.filter((x) => done.has(x.id)).length}/${all.length}</span>`, b === jailBranch, "jail-branch", `data-k="${b}"`);
+  }).join("");
+  const chips = SHIPMENTS.filter((x) => x.branch === jailBranch).sort((a, b) => a.level - b.level || a.research - b.research).map((x) =>
+    `<button class="tog ship" aria-pressed="${done.has(x.id)}" data-a="jail-ship" data-k="${x.id}"><span>${x.name}</span><span class="muted num">${x.research ? money(x.research) : "free"}</span></button>`).join("");
+  // Only what has been researched can be bought, so list that once anything is.
+  const listed = (x: Shipment) => !!x.owned && (done.size === 0 || done.has(x.id) || (j.owned[x.id] ?? 0) > 0);
+  const groups = OWNED.map(([g, label], gi) => {
+    const items = SHIPMENTS.filter((x) => x.owned === g && listed(x));
+    if (!items.length) return "";
+    const n = items.reduce((a, x) => a + (j.owned[x.id] ?? 0), 0), open = jailOpen.has(g);
+    const rows = open ? items.map((x) => { const c = j.owned[x.id] ?? 0; return `<div class="row field"><span class="grow"><span>${x.name}</span><span class="muted">${money(x.buy)} each</span></span><span class="step">
+      <button class="btn" aria-label="Fewer ${x.name}" data-a="jail-own" data-k="${x.id}" data-n="-1" ${c ? "" : "disabled"}>−</button><span class="num">${c}</span>
+      <button class="btn" aria-label="More ${x.name}" data-a="jail-own" data-k="${x.id}" data-n="1">+</button></span></div>`; }).join("") : "";
+    const fill = open && g === "production" ? `<button class="btn" data-a="jail-fill-prod">Copy from Grow room and Chem Lab</button>` : "";
+    return `<button class="sw" aria-expanded="${open}" data-a="jail-group" data-k="${g}"><span class="mid wrap">${dot(3 + gi)}<span>${label}</span></span><span class="muted num">${n ? `${n} · ${money(s.parts[3 + gi])}` : ""} ${open ? "▴" : "▾"}</span></button>${rows}${fill}`;
+  }).join("");
   const next = s.capped ? "At the 40 year cap." : `${money(s.to_next_year ?? 0)} more adds a year.`;
   const total = s.parts.reduce((a, b) => a + b, 0) || 1;
-  const NAMES = ["Shipments", "Cash and bank", "Grow room bushes", "Property", "Land", "Cars", "Fuses"];
-  const bar = s.parts.map((v, i) => v > 0 ? `<div style="width:${(100 * v) / total}%;background:${JAIL_COLOURS[i]}" title="${NAMES[i]} ${money(v)}"></div>` : "").join("");
+  const bar = s.parts.map((v, i) => v > 0 ? `<div style="width:${(100 * v) / total}%;background:${JAIL_COLOURS[i]}" title="${JAIL_NAMES[i]} ${money(v)}"></div>` : "").join("");
+  const legend = s.parts.map((v, i) => v > 0 ? `<div class="row"><span class="mid wrap">${dot(i)}<span>${JAIL_NAMES[i]}</span></span><span class="num">${money(v)}</span></div>` : "").join("");
   return `<div class="split">
-    <section class="card main"><h2>What you own</h2>${fields}
-      ${sw(`<span class="mid wrap">${dot(2)}<span>Add grow room bushes <span class="muted">in full, ${money(snap.summary.grow.bush_value)}</span></span></span>`, j.include_grow_room, "jail-grow")}</section>
+    <div class="main">
+      <section class="card"><div class="row"><h2>Shipments researched</h2><span class="muted">${status}</span></div>
+        <div class="wrap">${branchTabs}</div>
+        <div class="ships">${chips}</div>
+        <div class="muted">Research price counts in full. Ticking one ticks what it needs.</div></section>
+      <section class="card"><h2>What you own <span class="muted">counts at 40% of price</span></h2>${groups}</section>
+      <section class="card"><h2>Cash and the rest</h2>
+        <label class="row"><span class="mid wrap">${dot(1)}<span>Cash <span class="muted">in full</span></span></span>
+          <input type="number" min="0" step="10000" value="${j.cash}" data-c="jail" data-k="cash"></label>
+        <label class="row"><span class="mid wrap">${dot(10)}<span>Anything else bought <span class="muted">at 40%</span></span></span>
+          <input type="number" min="0" step="10000" value="${j.other}" data-c="jail" data-k="other"></label>
+        ${sw(`<span class="mid wrap">${dot(2)}<span>Add grow room bushes <span class="muted">in full, ${money(snap.summary.grow.bush_value)}</span></span></span>`, j.include_grow_room, "jail-grow")}</section>
+    </div>
     <section class="card side">
       <div class="muted">Jail time if caught</div>
       <div class="num big gold">${s.years} ${s.years === 1 ? "year" : "years"}</div>
-      ${s.counted > 0 ? `<div class="bar jail" role="img" aria-label="Share of counted value by source: ${s.parts.map((v, i) => v > 0 ? `${NAMES[i]} ${Math.round((100 * v) / total)}%` : "").filter(Boolean).join(", ")}">${bar}</div>` : ""}
+      ${s.counted > 0 ? `<div class="bar jail" role="img" aria-label="Share of counted value by source: ${s.parts.map((v, i) => v > 0 ? `${JAIL_NAMES[i]} ${Math.round((100 * v) / total)}%` : "").filter(Boolean).join(", ")}">${bar}</div>` : ""}
+      ${legend}
       ${stat("Counted value", money(s.counted))}
       <div>${next}</div>
-      <div class="muted">Community formula, not confirmed by the game: 1 year per $500,000, 40 year cap.</div>
+      <div class="muted">Community formula and prices, not confirmed by the game: 1 year per $500,000, 40 year cap per state.</div>
     </section>
   </div>`;
+}
+
+/// Sets the grow room and lab counts from the Grow room and Chem Lab pages.
+function fillProduction(st: AppState) {
+  const own = st.jail.owned, set = (id: string, n: number) => { if (n > 0) own[id] = n; else delete own[id]; };
+  const tables = st.grow_rooms.flatMap((r) => r.tables), l = st.lab;
+  set("grow_room", st.grow_rooms.filter((r) => r.tables.length).length);
+  set("grow_table", tables.length);
+  set("fan", tables.filter((t) => t.fan).length);
+  set("water_pump", tables.filter((t) => t.water_pump).length);
+  set("uv_lamp", tables.filter((t) => t.uv_lamp).length);
+  const tier = ["uncommon", "epic", "legendary"];
+  tier.forEach((t, i) => { set(`chemical_reactor_${t}`, l.reactor_tier === i + 1 ? 1 : 0); set(`industrial_freezer_${t}`, l.freezer_tier === i + 1 ? 1 : 0); });
+  set("chemical_laboratory", 1); set("lab_table", 1);
+  set("industrial_engine", l.mixing_engine ? 1 : 0); set("industrial_thermometer", l.thermometer ? 1 : 0); set("chemical_converter", l.converter ? 1 : 0);
+  set("laboratory_scales", l.scales ? 1 : 0); set("improved_evaporator", l.evaporator ? 1 : 0); set("quality_refrigerant", l.refrigerant ? 1 : 0);
 }
 
 // ---------- raid ----------
@@ -548,6 +608,7 @@ function pageSettings(): string {
       ${sw("Chem Lab timers", st.chem_lab_timers, "set", "chem_lab_timers")}
       ${sw("Settlement tax timer", st.tax_timer, "set", "tax_timer")}
       ${sw("Raid page (decoder calculator)", st.raid_page, "set", "raid_page")}
+      ${sw("Read researched shipments from the game", st.read_shipments, "set", "read_shipments")}
       ${sw(`${key("Alt")}+${key("F")} hides boxes, ${key("Alt")}+${key("G")} hides timers`, st.hotkeys, "set", "hotkeys")}
       ${hidden.map((h) => `<div class="muted">${h}</div>`).join("")}
     </section>
@@ -690,6 +751,11 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     if (k >= 0) p.fuses[k] = findTarget(p.target)?.fuse_slots ?? 0;
   }),
   "jail-grow": () => edit((s) => { s.jail.include_grow_room = !s.jail.include_grow_room; }),
+  "jail-branch": (d) => { jailBranch = d.k!; render(); },
+  "jail-ship": (d) => edit((s) => research(s.jail, d.k!, !s.jail.researched.includes(d.k!))),
+  "jail-own": (d) => edit((s) => { const n = Math.max(0, Math.min(999, (s.jail.owned[d.k!] ?? 0) + Number(d.n))); if (n) s.jail.owned[d.k!] = n; else delete s.jail.owned[d.k!]; }),
+  "jail-group": (d) => { if (!jailOpen.delete(d.k!)) jailOpen.add(d.k!); render(); },
+  "jail-fill-prod": () => edit(fillProduction),
   "tier-toggle": (d) => edit((s) => { const t = d.k as Tier, h = s.settings.hidden_tiers; s.settings.hidden_tiers = h.includes(t) ? h.filter((x) => x !== t) : [...h, t]; }),
   "tier-show": (d) => edit((s) => { s.settings.hidden_tiers = s.settings.hidden_tiers.filter((x) => x !== d.k); }),
   "set-hide": (d) => edit((s) => { const n = Number(d.n); if (!s.settings.hidden_sets.includes(n)) s.settings.hidden_sets.push(n); }),
@@ -758,7 +824,7 @@ document.addEventListener("change", (e) => {
     el.blur();
     edit((s) => { s.raid.owned[k] = Math.min(9999, Math.max(0, Math.floor(Number(el.value) || 0))); });
   } else if (el.dataset?.c === "jail") {
-    const k = el.dataset.k as "shipments" | "property" | "land" | "cars" | "fuses" | "cash";
+    const k = el.dataset.k as "cash" | "other";
     el.blur();
     edit((s) => { s.jail[k] = Math.max(0, Number(el.value) || 0); });
   }

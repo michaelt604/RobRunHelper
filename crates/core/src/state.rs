@@ -64,6 +64,8 @@ pub struct Settings {
     pub tax_timer: bool,
     /// Show the Raid page (decoder calculator).
     pub raid_page: bool,
+    /// Read researched shipments off Lenny's shipments screen for the Jail time page.
+    pub read_shipments: bool,
     /// Collection tiers the player has hidden: left out of the set summary and the peek,
     /// and their items get no box unless a set still shown needs them.
     pub hidden_tiers: Vec<crate::collections::Tier>,
@@ -128,6 +130,7 @@ impl Default for Settings {
             pill_size: PillSize::Normal,
             tax_timer: true,
             raid_page: true,
+            read_shipments: true,
             hidden_tiers: vec![crate::collections::Tier::Basic, crate::collections::Tier::Additional],
             hidden_sets: Vec::new(),
         }
@@ -282,6 +285,7 @@ impl AppState {
             self.timers.reset(&TimerId::Tax);
         }
         self.raid.sanitize(&b);
+        self.jail.sanitize();
         self.jail.sanitize();
         self.grow_rooms.truncate(MAX_GROW_ROOMS);
         for r in &mut self.grow_rooms {

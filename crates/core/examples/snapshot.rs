@@ -37,6 +37,21 @@ fn main() {
         state.settings.hidden_tiers = vec![rob_run_core::collections::Tier::Basic, rob_run_core::collections::Tier::Additional];
         state.settings.hidden_sets = vec![14];
     }
+    // The Jail time page as it is after a read of the shipments screen, if that picture is there.
+    if let Ok(file) = std::fs::File::open(std::path::Path::new(&std::env::var("ROB_RUN_TEST_DATA").unwrap_or_default()).join("shipments_1440p.png")) {
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file)).read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let bgrx: Vec<u8> = buf[..info.buffer_size()].as_chunks::<3>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+        if let Some(seen) = rob_run_core::shipscreen::read(&bgrx, info.width, info.height) {
+            state.jail.apply_read(seen.iter().map(|(k, v)| (*k, *v)), now_ms - 120_000);
+        }
+    }
+    for (id, n) in [("trailer", 1), ("mesh_fence", 6), ("electronic_fuse_uncommon", 4), ("electronic_fuse_epic", 2), ("alarm_system_owner_only", 1), ("small_rack", 3), ("medium_rack", 2)] {
+        state.jail.owned.insert(id.into(), n);
+    }
+    state.jail.cash = 1_398_637.0;
+    state.jail.include_grow_room = true;
     let mut stock = rob_run_core::stock::Stock::default();
     // Game screenshots and item thumbnails are not in the repository; see ROB_RUN_TEST_DATA.
     let dir = std::path::PathBuf::from(std::env::var("ROB_RUN_TEST_DATA").expect("set ROB_RUN_TEST_DATA to the test pictures folder"));

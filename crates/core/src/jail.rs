@@ -37,7 +37,10 @@ pub struct Shipment {
 
 pub fn shipments() -> &'static [Shipment] {
     static LIST: OnceLock<Vec<Shipment>> = OnceLock::new();
-    LIST.get_or_init(|| serde_json::from_str(include_str!("../data/shipments.json")).expect("built-in shipment list is valid"))
+    LIST.get_or_init(|| {
+        serde_json::from_str(include_str!("../data/shipments.json"))
+            .expect("built-in shipment list is valid")
+    })
 }
 
 pub fn shipment(id: &str) -> Option<&'static Shipment> {
@@ -45,7 +48,15 @@ pub fn shipment(id: &str) -> Option<&'static Shipment> {
 }
 
 /// Groups of owned things, in the order the page and `JailSummary::parts` use.
-pub const OWNED_GROUPS: [&str; 7] = ["base", "security", "cars", "car_parts", "titles", "production", "furniture"];
+pub const OWNED_GROUPS: [&str; 7] = [
+    "base",
+    "security",
+    "cars",
+    "car_parts",
+    "titles",
+    "production",
+    "furniture",
+];
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -95,11 +106,18 @@ impl JailInputs {
     /// Drops unknown ids and adds every missing prerequisite (the game will not let a
     /// shipment be researched before the one it requires). Folds old dollar fields in.
     pub fn sanitize(&mut self) {
-        let legacy = [self.shipments, self.property, self.land, self.cars, self.fuses];
+        let legacy = [
+            self.shipments,
+            self.property,
+            self.land,
+            self.cars,
+            self.fuses,
+        ];
         if legacy.iter().any(|v| *v > 0.0) {
             // Shipments used to be typed in as dollars that count in full; at 40% they
             // would be counted at 2.5 times less, so scale them to keep the total.
-            self.other += self.shipments.max(0.0) / 0.4 + legacy[1..].iter().map(|v| v.max(0.0)).sum::<f64>();
+            self.other +=
+                self.shipments.max(0.0) / 0.4 + legacy[1..].iter().map(|v| v.max(0.0)).sum::<f64>();
         }
         self.shipments = 0.0;
         self.property = 0.0;
@@ -110,12 +128,36 @@ impl JailInputs {
         for id in ids {
             self.research(&id, true);
         }
-        self.owned.retain(|id, n| *n > 0 && shipment(id).is_some_and(|s| s.owned.is_some()));
+        self.owned
+            .retain(|id, n| *n > 0 && shipment(id).is_some_and(|s| s.owned.is_some()));
         for n in self.owned.values_mut() {
             *n = (*n).min(MAX_OWNED);
         }
         self.cash = self.cash.max(0.0);
         self.other = self.other.max(0.0);
+    }
+
+    /// Takes what the shipments screen showed: shipments it showed researched (and what
+    /// they need) are marked, ones it showed not researched are cleared. Shipments it could
+    /// not read keep what they had. Returns whether anything changed.
+    pub fn apply_read<'a>(
+        &mut self,
+        seen: impl IntoIterator<Item = (&'a str, bool)> + Clone,
+        now_ms: u64,
+    ) -> bool {
+        let before = self.researched.clone();
+        for (id, on) in seen.clone() {
+            if !on {
+                self.research(id, false);
+            }
+        }
+        for (id, on) in seen {
+            if on {
+                self.research(id, true);
+            }
+        }
+        self.read_ms = now_ms;
+        self.researched != before
     }
 
     /// Marks a shipment researched with everything it needs, or not researched with
@@ -130,7 +172,11 @@ impl JailInputs {
                 cur = s.requires.as_deref().and_then(shipment);
             }
         } else if self.researched.remove(id) {
-            let below: Vec<String> = shipments().iter().filter(|s| s.requires.as_deref() == Some(id)).map(|s| s.id.clone()).collect();
+            let below: Vec<String> = shipments()
+                .iter()
+                .filter(|s| s.requires.as_deref() == Some(id))
+                .map(|s| s.id.clone())
+                .collect();
             for b in below {
                 self.research(&b, false);
             }
@@ -153,7 +199,11 @@ pub fn summarize(i: &JailInputs, bush_value: f64, b: &Balance) -> JailSummary {
         }
     }
     parts[1] = pos(i.cash);
-    parts[2] = if i.include_grow_room { pos(bush_value) } else { 0.0 };
+    parts[2] = if i.include_grow_room {
+        pos(bush_value)
+    } else {
+        0.0
+    };
     parts[10] = pos(i.other) * share;
     let counted: f64 = parts.iter().sum();
     let raw = (counted / b.jail_dollars_per_year).floor() as u32;
@@ -163,7 +213,11 @@ pub fn summarize(i: &JailInputs, bush_value: f64, b: &Balance) -> JailSummary {
         counted,
         years,
         capped,
-        to_next_year: if capped { None } else { Some((years as f64 + 1.0) * b.jail_dollars_per_year - counted) },
+        to_next_year: if capped {
+            None
+        } else {
+            Some((years as f64 + 1.0) * b.jail_dollars_per_year - counted)
+        },
         parts,
         researched: i.researched.len(),
     }
@@ -226,9 +280,29 @@ mod tests {
     }
 
     #[test]
+    fn a_read_replaces_what_it_saw_and_keeps_the_rest() {
+        let mut i = JailInputs::default();
+        i.research("captain_s_badge", true);
+        i.research("royal_e", true);
+        let seen = [
+            ("royal_e", false),
+            ("fukurou_tensa", false),
+            ("trailer", true),
+        ];
+        assert!(i.apply_read(seen.iter().copied(), 5));
+        assert!(i.researched.contains("captain_s_badge") && i.researched.contains("trailer"));
+        assert!(!i.researched.contains("royal_e") && !i.researched.contains("fukurou_tensa"));
+        assert_eq!(i.read_ms, 5);
+        assert!(!i.apply_read(seen.iter().copied(), 6));
+    }
+
+    #[test]
     fn grow_room_counts_only_when_included() {
         let b = Balance::default();
-        let mut i = JailInputs { cash: 400_000.0, ..Default::default() };
+        let mut i = JailInputs {
+            cash: 400_000.0,
+            ..Default::default()
+        };
         assert_eq!(summarize(&i, 150_000.0, &b).years, 0);
         i.include_grow_room = true;
         assert_eq!(summarize(&i, 150_000.0, &b).years, 1);
@@ -236,7 +310,14 @@ mod tests {
 
     #[test]
     fn caps_at_forty_years() {
-        let s = summarize(&JailInputs { cash: 1e9, ..Default::default() }, 0.0, &Balance::default());
+        let s = summarize(
+            &JailInputs {
+                cash: 1e9,
+                ..Default::default()
+            },
+            0.0,
+            &Balance::default(),
+        );
         assert_eq!(s.years, 40);
         assert!(s.capped);
         assert_eq!(s.to_next_year, None);
@@ -245,7 +326,8 @@ mod tests {
     #[test]
     fn old_dollar_fields_keep_their_total() {
         let b = Balance::default();
-        let mut i: JailInputs = serde_json::from_str(r#"{"shipments":200000,"cars":100000,"cash":5}"#).unwrap();
+        let mut i: JailInputs =
+            serde_json::from_str(r#"{"shipments":200000,"cars":100000,"cash":5}"#).unwrap();
         i.sanitize();
         let s = summarize(&i, 0.0, &b);
         assert!((s.counted - (200_000.0 + 40_000.0 + 5.0)).abs() < 1e-6);

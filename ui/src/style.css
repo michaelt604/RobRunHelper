@@ -236,3 +236,7 @@ nav[hidden] { display: none; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
 .stack-s { display: flex; flex-direction: column; gap: 6px; }
 .stack-s .hd { font-size: 17px; color: var(--muted); }
+.ships { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
+.tog.ship { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; }
+.tog.ship .muted { font-size: 15px; }
+.sw[aria-expanded] { min-height: 44px; }

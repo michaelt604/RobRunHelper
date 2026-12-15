@@ -18,6 +18,7 @@ pub mod process;
 pub mod raid;
 pub mod rarity;
 pub mod runs;
+pub mod shipscreen;
 pub mod state;
 pub mod stock;
 pub mod timers;

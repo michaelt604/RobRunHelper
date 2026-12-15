@@ -18,6 +18,7 @@ mod peek;
 mod probe;
 mod report;
 mod runlog;
+mod shipwatch;
 mod store;
 mod tray;
 mod updates;
@@ -297,6 +298,7 @@ pub fn run() {
             watchdog::spawn(handle.clone());
             runlog::spawn(handle.clone());
             peek::spawn(handle.clone());
+            shipwatch::spawn(handle.clone());
             if !hidden {
                 tray::open_main(&handle);
             }
