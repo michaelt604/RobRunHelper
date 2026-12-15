@@ -226,8 +226,9 @@ pub fn tray_value(counts: &[u32; 5]) -> u64 {
 pub fn winners(lines: &[String]) -> Option<Option<u64>> {
     let entry = |l: &str| l.rsplit_once(" - ").or_else(|| l.rsplit_once(" -")).map(|(name, money)| (name.trim().to_string(), money.trim().to_string()));
     let entries: Vec<(String, String)> = lines.iter().filter_map(|l| entry(l)).filter(|(_, m)| m.starts_with('$')).collect();
-    let title = lines.iter().any(|l| l.to_uppercase().contains("WINNER"));
-    if !title && entries.is_empty() {
+    // The title alone (no entry read) says nothing about the player: the list may not
+    // have been readable.
+    if entries.is_empty() {
         return None;
     }
     let you = entries.iter().find(|(name, _)| name == "You").map(|(_, m)| parse_money(m.split_whitespace().next().unwrap_or("")).unwrap_or(0));
@@ -359,9 +360,11 @@ impl Watcher {
                     self.spin = spin;
                     // A "You" line is a win whatever the chip counts said; a loss needs the
                     // counts not to say that nothing was bet.
+                    // Without a readable winners list nothing is said here; the winning
+                    // number, if seen, decides.
                     out = match won {
                         Some(amount) => Some(Outcome::Won { amount }),
-                        None if chips.bet() != Some(false) => Some(Outcome::Lost),
+                        None if saw_winners && chips.bet() != Some(false) => Some(Outcome::Lost),
                         None => None,
                     };
                     Phase::Betting(start(look))
@@ -419,6 +422,7 @@ mod tests {
         let lost = vec!["WINNERS".into(), "[Kiwi] TJJ - $2.100.000".into(), "Big Rhonda - $1.000.000".into()];
         assert_eq!(winners(&lost), Some(None));
         assert_eq!(winners(&["Total Bet".into(), "$7.046.000".into()]), None);
+        assert_eq!(winners(&["WINNERS".into()]), None, "a title with no entries read says nothing");
         // Title misread, entries still there.
         assert_eq!(winners(&["WlNNERS?".into(), "al bagdadi - $60.000".into(), "You - $25.000".into()]), Some(Some(25_000)));
     }
@@ -466,7 +470,8 @@ mod tests {
         let red32 = Spin { colour: Colour::Red, number: Some(32) };
         wt.feed(&Look { spin: Some(red32), ..Look::default() }, 9000);
         wt.feed(&Look { spin: Some(Spin { colour: Colour::Red, number: None }), ..Look::default() }, 10_000);
-        assert_eq!(wt.feed(&look(true, Some(100_000), None), 20_000), Some(Outcome::Lost));
+        // No winners list read: the round ends with only the number to go by.
+        assert_eq!(wt.feed(&look(true, Some(100_000), None), 20_000), None);
         assert_eq!(wt.take_spin(), Some(red32));
         assert_eq!(wt.take_spin(), None);
     }
@@ -490,11 +495,16 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_round_without_any_winners_panel() {
+    fn a_round_with_nothing_read_is_not_guessed() {
         let mut wt = Watcher::default();
         wt.feed(&look(true, None, None), 0);
         wt.feed(&look(false, None, None), 1000);
-        assert_eq!(wt.feed(&look(true, None, None), 22_000), Some(Outcome::Lost));
+        assert_eq!(wt.feed(&look(true, None, None), 22_000), None);
+        assert_eq!(wt.take_spin(), None);
+        // A readable list without the player is a loss.
+        wt.feed(&look(false, None, None), 23_000);
+        wt.feed(&look(false, None, Some(None)), 35_000);
+        assert_eq!(wt.feed(&look(true, None, None), 44_000), Some(Outcome::Lost));
     }
 
     #[test]

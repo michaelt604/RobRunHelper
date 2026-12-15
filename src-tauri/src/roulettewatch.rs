@@ -46,11 +46,20 @@ fn wanted(app: &AppHandle) -> bool {
     s.roulette_page && s.roulette_auto && ctx.game_running.load(Ordering::Relaxed)
 }
 
+/// A break this long between results starts a fresh session (setup kept), so totals
+/// from another day don't pile onto tonight's.
+const NEW_SESSION_AFTER_MS: u64 = 3 * 60 * 60 * 1000;
+
 fn set_at_table(app: &AppHandle, at: bool) {
     let ctx = app.state::<AppCtx>();
     let changed = {
         let mut st = ctx.state.lock().unwrap();
         let changed = st.roulette.at_table != at;
+        let r = &mut st.roulette;
+        if changed && at && r.last_mark_ms != 0 && wall_ms().saturating_sub(r.last_mark_ms) > NEW_SESSION_AFTER_MS {
+            log::line("roulette: back at the table after a long break, new session");
+            r.new_session();
+        }
         st.roulette.at_table = at;
         changed
     };
@@ -96,11 +105,12 @@ fn mark(app: &AppHandle, outcome: Option<Outcome>, spin: Option<Spin>) {
             let stake = now.stake;
             // The number decides; without it, a payout about the stake is a dozen (push).
             let result = match (spin.and_then(|sp| sp.number), outcome) {
-                (Some(n), Some(_)) => Some(RouletteInputs::result_24_8(n)),
+                (Some(n), _) => Some(RouletteInputs::result_24_8(n)),
+                (None, _) if spin.is_some_and(|sp| sp.colour == Colour::Green) => Some(Less),
                 (_, Some(Outcome::Won { amount })) if amount.abs_diff(stake) <= stake / 10 => Some(Equal),
                 (_, Some(Outcome::Won { .. })) => Some(Greater),
                 (_, Some(Outcome::Lost)) => Some(Less),
-                (_, None) => None,
+                (None, None) => None,
             };
             let won = match result {
                 Some(Greater) => {
@@ -119,6 +129,7 @@ fn mark(app: &AppHandle, outcome: Option<Outcome>, spin: Option<Spin>) {
             };
             if let Some(won) = won {
                 st.roulette.last_read = Some(AutoRead { won, at_ms: wall_ms() });
+                st.roulette.last_mark_ms = wall_ms();
             }
             drop(st);
             log::line(&format!("roulette: 24+8 {result:?} from {outcome:?}, spin {spin:?}"));
@@ -134,8 +145,11 @@ fn mark(app: &AppHandle, outcome: Option<Outcome>, spin: Option<Spin>) {
         // The player's own "You" line is the surest sign; without it, the winning number
         // against the bet the page asked for.
         let won = match (outcome, by_spin) {
-            (None, _) => None,
+            (None, None) if !zero_hit => None,
             _ if zero_hit => Some((side > 0).then_some(side * 36)),
+            // No readable winners list: the winning number against the bet the page asked for.
+            (None, Some(true)) => Some(Some(0)),
+            (None, _) => Some(None),
             (Some(Outcome::Won { amount }), _) => Some(Some(amount)),
             (Some(Outcome::Lost), Some(true)) => Some(Some(0)),
             (Some(Outcome::Lost), _) => Some(None),
@@ -155,6 +169,7 @@ fn mark(app: &AppHandle, outcome: Option<Outcome>, spin: Option<Spin>) {
             st.roulette.lost();
         }
         st.roulette.last_read = Some(AutoRead { won, at_ms: wall_ms() });
+        st.roulette.last_mark_ms = wall_ms();
     }
     log::line(&format!("roulette: marked {outcome:?}, spin {spin:?}"));
     ctx.save();
@@ -176,6 +191,11 @@ fn run(app: AppHandle) {
     };
     let mut window = GameWindow::default();
     let mut watcher = Watcher::default();
+    // Started while already at the table (an update, a restart): the log says so.
+    if table_used_in_log() {
+        app.state::<AppCtx>().roulette_used.store(wall_ms(), Ordering::Relaxed);
+        log::line("roulette: the log says the table was used since the last map load");
+    }
     let (mut last_tray, mut last_text) = (false, String::new());
     log::line("roulette: watching for the table");
     loop {
@@ -260,9 +280,28 @@ fn run(app: AppHandle) {
     }
 }
 
+/// Whether the game's log shows the roulette table used since the last map load. Reads
+/// only the end of the log.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn table_used_in_log() -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Some(home) = std::env::var_os("USERPROFILE") else { return false };
+    let path = std::path::PathBuf::from(home).join("AppData").join("LocalLow").join("Kefir").join("ROB RUN").join("Player.log");
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(4 << 20)));
+    let mut buf = Vec::new();
+    if f.read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let load = text.rfind("Init role:").unwrap_or(0);
+    text[load..].contains("RouletteTargetProvider")
+}
+
 #[cfg(not(windows))]
 fn run(app: AppHandle) {
     let _ = (wanted(&app), tray_rect, winners_rect, capture, GameWindow::default());
     set_at_table(&app, false);
-    let _ = (mark as fn(&AppHandle, Option<Outcome>, Option<Spin>), badge_rect);
+    let _ = (mark as fn(&AppHandle, Option<Outcome>, Option<Spin>), badge_rect, table_used_in_log);
 }

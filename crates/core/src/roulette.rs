@@ -208,6 +208,8 @@ pub struct RouletteInputs {
     pub spins_seen: Vec<crate::roulette_watch::Spin>,
     /// Each bet marked this session, oldest first.
     pub bets: Vec<BetRecord>,
+    /// When a result was last marked (wall ms), to start a fresh session after a long break.
+    pub last_mark_ms: u64,
 }
 
 /// One marked bet.
@@ -252,6 +254,7 @@ impl Default for RouletteInputs {
             last_read: None,
             spins_seen: Vec::new(),
             bets: Vec::new(),
+            last_mark_ms: 0,
         }
     }
 }
