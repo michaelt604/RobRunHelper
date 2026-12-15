@@ -33,6 +33,9 @@ pub struct Shipment {
     /// (`base`, `security`, `cars`, `car_parts`, `titles`, `production`, `furniture`).
     #[serde(default)]
     pub owned: Option<String>,
+    /// Its tile on the game's shipments screen: row letter (`a`-`e` above Lenny's line,
+    /// `A`-`F` below) and column number, as `shipscreen` reads them.
+    pub tile: String,
 }
 
 pub fn shipments() -> &'static [Shipment] {
@@ -102,6 +105,9 @@ pub struct JailSummary {
 /// Biggest count a single owned thing can be set to.
 pub const MAX_OWNED: u32 = 999;
 
+/// Furniture is worth little, so Michael asked to leave it out of the count (2026-12-15).
+pub const NOT_COUNTED: &str = "furniture";
+
 impl JailInputs {
     /// Drops unknown ids and adds every missing prerequisite (the game will not let a
     /// shipment be researched before the one it requires). Folds old dollar fields in.
@@ -129,7 +135,7 @@ impl JailInputs {
             self.research(&id, true);
         }
         self.owned
-            .retain(|id, n| *n > 0 && shipment(id).is_some_and(|s| s.owned.is_some()));
+            .retain(|id, n| *n > 0 && shipment(id).is_some_and(|s| s.owned.as_deref().is_some_and(|g| g != NOT_COUNTED)));
         for n in self.owned.values_mut() {
             *n = (*n).min(MAX_OWNED);
         }
@@ -193,6 +199,9 @@ pub fn summarize(i: &JailInputs, bush_value: f64, b: &Balance) -> JailSummary {
             parts[0] += s.research;
         }
         if let (Some(g), Some(n)) = (&s.owned, i.owned.get(&s.id)) {
+            if g == NOT_COUNTED {
+                continue;
+            }
             if let Some(k) = OWNED_GROUPS.iter().position(|x| x == g) {
                 parts[3 + k] += s.buy * *n as f64 * share;
             }
@@ -346,5 +355,15 @@ mod tests {
         assert!(!i.researched.contains("nope"));
         assert_eq!(i.owned.get("dp_9_mk1"), None);
         assert_eq!(i.owned["small_house"], MAX_OWNED);
+    }
+
+    #[test]
+    fn furniture_is_not_counted() {
+        let f = shipments().iter().find(|s| s.owned.as_deref() == Some(NOT_COUNTED)).unwrap();
+        let mut i = JailInputs::default();
+        i.owned.insert(f.id.clone(), 3);
+        assert_eq!(summarize(&i, 0.0, &Balance::default()).counted, 0.0);
+        i.sanitize();
+        assert!(i.owned.is_empty());
     }
 }

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// Bumped when what is built here changes, so older caches are rebuilt.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Counts finished builds, so the overlay knows to load the new thumbnails.
@@ -75,25 +75,25 @@ const RAID_ICONS: [(&str, &str); 16] = [
 const JAIL_ICONS: [(&str, &str); 21] = [
     ("fuse-2", "defense_module_2"),
     ("fuse-3", "defense_module_3"),
-    ("carlift_1", "carlift_1"),
-    ("helicopter_garage_1", "helicopter_garage_1"),
-    ("location_alarm_1", "location_alarm_1"),
-    ("personal_alarm_1", "personal_alarm_1"),
-    ("clan_alarm_1", "clan_alarm_1"),
-    ("plot_sale_1", "plot_sale_1"),
-    ("plot_sale_2", "plot_sale_2"),
-    ("plot_sale_3", "plot_sale_3"),
-    ("settlement_sale_1", "settlement_sale_1"),
-    ("settlement_sale_2", "settlement_sale_2"),
-    ("settlement_sale_3", "settlement_sale_3"),
-    ("fukurou_tensa", "fukurou_tensa"),
-    ("royal_e", "royal_e"),
-    ("longhorn_wild", "longhorn_wild"),
-    ("buletti_soltempra", "buletti_soltempra"),
-    ("longhorn_van", "longhorn_van"),
-    ("longhorn_titan", "longhorn_titan"),
-    ("royal_j", "royal_j"),
-    ("romanov_r8", "romanov_r8"),
+    ("carlift-1", "carlift_1"),
+    ("helicopter-garage-1", "helicopter_garage_1"),
+    ("location-alarm-1", "location_alarm_1"),
+    ("personal-alarm-1", "personal_alarm_1"),
+    ("clan-alarm-1", "clan_alarm_1"),
+    ("plot-sale-1", "plot_sale_1"),
+    ("plot-sale-2", "plot_sale_2"),
+    ("plot-sale-3", "plot_sale_3"),
+    ("settlement-sale-1", "settlement_sale_1"),
+    ("settlement-sale-2", "settlement_sale_2"),
+    ("settlement-sale-3", "settlement_sale_3"),
+    ("fukurou-tensa", "fukurou_tensa"),
+    ("royal-e", "royal_e"),
+    ("longhorn-wild", "longhorn_wild"),
+    ("buletti-soltempra", "buletti_soltempra"),
+    ("longhorn-van", "longhorn_van"),
+    ("longhorn-titan", "longhorn_titan"),
+    ("royal-j", "royal_j"),
+    ("romanov-r8", "romanov_r8"),
 ];
 
 pub fn init(config_dir: &Path) {

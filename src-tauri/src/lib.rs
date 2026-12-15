@@ -232,6 +232,7 @@ pub fn run() {
             commands::install_update,
             commands::ui_icons,
             commands::item_icons,
+            commands::ship_tiles,
             commands::container_rename,
             commands::container_forget,
             runlog::runs_load,

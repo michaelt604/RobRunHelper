@@ -160,6 +160,28 @@ fn add_pngs(dir: &std::path::Path, out: &mut std::collections::BTreeMap<String, 
     }
 }
 
+/// The game's own shipment tiles (by shipment id) and the middle band of the shipments
+/// screen (`middle`), cut from the last read of that screen. Empty until it has been read.
+#[tauri::command]
+pub fn ship_tiles() -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(dir) = crate::shipwatch::tiles_dir() else { return out };
+    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+    for path in entries.flatten().map(|e| e.path()) {
+        let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let known = name == "middle" || rob_run_core::jail::shipment(&name).is_some();
+        if !known || path.extension().and_then(|e| e.to_str()) != Some("png") {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&path) {
+            if bytes.len() <= 2 * 1024 * 1024 && bytes.starts_with(b"\x89PNG") {
+                out.insert(name, format!("data:image/png;base64,{}", base64(&bytes)));
+            }
+        }
+    }
+    out
+}
+
 /// Pictures of the collection items, as `item id -> data URL`, made from the thumbnails
 /// the item recogniser uses. Empty until the game's pictures have been read.
 #[tauri::command]

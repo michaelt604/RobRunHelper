@@ -258,3 +258,29 @@ nav[hidden] { display: none; }
 .tier.own { font-size: 13px; color: var(--muted); }
 .tier.own .art { height: 64px; margin-bottom: 4px; }
 .tier.own[aria-pressed="true"] { color: var(--text); }
+.shipview { overflow: auto; max-height: 70vh; background: #3a3a39; border-radius: 4px; cursor: grab; }
+.shipview.dragging { cursor: grabbing; }
+.shipcanvas { position: relative; }
+.shipinner { position: absolute; left: 0; top: 0; width: 2560px; height: 1330px; transform-origin: 0 0; }
+.smid { position: absolute; left: 0; top: 480px; width: 2560px; height: 280px; }
+.smid.plain { border-top: 2px solid #8f8e88; top: 620px; height: 0; }
+.slab { position: absolute; top: 640px; width: 160px; text-align: center; font-size: 22px; color: #cfcec8; }
+svg.slines { position: absolute; inset: 0; width: 2560px; height: 1330px; }
+svg.slines path { fill: none; stroke: #8f8e88; stroke-width: 2; }
+.stile { position: absolute; width: 54px; height: 54px; padding: 0; border-radius: 3px; border: 2px solid transparent; background: #2b2b2a; color: #8a8983; cursor: pointer; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.stile span { font-size: 9px; line-height: 1.05; padding: 2px; text-align: center; }
+.stile img { width: 100%; height: 100%; object-fit: cover; }
+.stile.pic { border-width: 0; }
+.stile.done { background: #9a9993; color: #151614; }
+.stile.next { border-color: #8f8e88; color: var(--text); }
+.stile.done.pic { outline: 3px solid var(--gold); outline-offset: 1px; }
+.stile:hover { outline: 3px solid var(--text); outline-offset: 1px; }
+.bstats { gap: 6px 14px; font-size: 13px; color: var(--muted); }
+.bstat { display: inline-flex; gap: 6px; }
+.seg { display: inline-flex; gap: 4px; }
+.seg .tog { min-height: 34px; }
+.tog.r1[aria-pressed="true"] { border-color: var(--uncommon); } .tog.r2[aria-pressed="true"] { border-color: var(--epic); } .tog.r3[aria-pressed="true"] { border-color: var(--legendary); }
+.carups { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; align-items: center; margin-top: 10px; }
+.carup { display: contents; }
+.carup .seg { justify-self: start; }
+.otiles.cars { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }

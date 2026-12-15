@@ -3,7 +3,7 @@
 //! account looked on 2026-12-15) in the folder `ROB_RUN_TEST_DATA` names; without it
 //! this test passes without checking anything.
 
-use rob_run_core::shipscreen::{band, band_looks_right, read, LAYOUT};
+use rob_run_core::shipscreen::{band, band_looks_right, layout, read};
 
 #[test]
 fn reads_the_researched_shipments_off_a_real_screen() {
@@ -38,7 +38,7 @@ fn reads_the_researched_shipments_off_a_real_screen() {
     eprintln!(
         "{} of {} tiles read; researched: {on:?}",
         got.len(),
-        LAYOUT.len()
+        layout().len()
     );
     for id in [
         "kl_545_mk1",

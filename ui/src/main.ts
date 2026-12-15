@@ -407,7 +407,7 @@ function pageCollections(): string {
   </div>`;
 }
 
-interface Shipment { id: string; name: string; branch: string; research: number; buy: number; level: number; sentence?: number; requires?: string; owned?: string }
+interface Shipment { id: string; name: string; branch: string; research: number; buy: number; level: number; sentence?: number; requires?: string; owned?: string; tile: string }
 const SHIPMENTS = shipmentList as Shipment[];
 const SHIP = new Map(SHIPMENTS.map((x) => [x.id, x]));
 /// Branches in the order the game's shipments screen shows them, left to right.
@@ -418,7 +418,15 @@ const OWNED: [string, string][] = [["base", "Base"], ["security", "Fuses and ala
 /// Colours and names of the jail time sources, in the order of `summary.jail.parts`.
 const JAIL_COLOURS = ["#F2B72E", "#ECEBE6", "#60DC80", "#C48CFF", "#E07F7F", "#7FB0E0", "#5C8FC2", "#D9A25F", "#9FD39F", "#B9A0D9", "#A9A89F"];
 const JAIL_NAMES = ["Shipments", "Cash", "Grow room bushes", ...OWNED.map((o) => o[1]), "Other"];
-let jailBranch = "Construction";
+const CARS = ["fukurou_tensa", "longhorn_van", "royal_e", "longhorn_titan", "longhorn_wild", "royal_j", "buletti_soltempra", "romanov_r8"];
+/// Car upgrades: each slot holds one part, from the cheapest to the best.
+const CAR_UPS: [string, string[]][] = [
+  ["ECU", ["ecu", "improved_ecu", "high_performance_ecu"]], ["Turbo", ["turbo_kit", "improved_turbo_kit"]],
+  ["Intercooler", ["intercooler", "improved_intercooler"]], ["Steering", ["steering_rack", "reinforced_steering_rack"]],
+  ["Racing rotor", ["racing_rotor"]], ["Cargo rack", ["cargo_rack", "reinforced_cargo_rack"]],
+  ["Trunk bags", ["trunk_bags", "large_trunk_bags", "spacious_trunk_bags"]], ["Police radio", ["police_radio_car"]],
+];
+const RARITY = ["Green", "Purple", "Legendary"];
 const FUSES = ["electronic_fuse_uncommon", "electronic_fuse_epic", "electronic_fuse_legendary"];
 /// Pick-one groups: owning one of them means owning none of the others.
 const OWN_GROUPS: Record<string, string[]> = {
@@ -426,17 +434,18 @@ const OWN_GROUPS: Record<string, string[]> = {
   alarm: ["alarm_system_whole_location", "alarm_system_owner_only", "clan_alarm_system"], garage: ["car_lift", "car_garage", "large_car_garage"],
   land: ["land_plot_title_district_1", "land_plot_title_district_2", "land_plot_title_district_3"],
   settle: ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"],
+  car: CARS,
 };
 /// Game pictures for owned things, by shipment id (file names in the app's game-art folder).
 const OWN_ART: Record<string, string> = {
   trailer: "home-1", small_house: "home-2", mesh_fence: "wall-2", metal_fence: "wall-3", concrete_fence: "wall-4",
   electronic_fuse_uncommon: "fuse", electronic_fuse_epic: "fuse-2", electronic_fuse_legendary: "fuse-3",
-  alarm_system_whole_location: "location_alarm_1", alarm_system_owner_only: "personal_alarm_1", clan_alarm_system: "clan_alarm_1",
-  car_lift: "carlift_1", car_garage: "car-garage-1", large_car_garage: "car-garage-2", workshop: "workshop-building-1", warehouse: "storage-building-1", helipad: "helicopter_garage_1",
-  land_plot_title_district_1: "plot_sale_1", land_plot_title_district_2: "plot_sale_2", land_plot_title_district_3: "plot_sale_3",
-  settlement_title_district_1: "settlement_sale_1", settlement_title_district_2: "settlement_sale_2", settlement_title_district_3: "settlement_sale_3",
-  fukurou_tensa: "fukurou_tensa", royal_e: "royal_e", longhorn_wild: "longhorn_wild", buletti_soltempra: "buletti_soltempra",
-  longhorn_van: "longhorn_van", longhorn_titan: "longhorn_titan", royal_j: "royal_j", romanov_r8: "romanov_r8",
+  alarm_system_whole_location: "location-alarm-1", alarm_system_owner_only: "personal-alarm-1", clan_alarm_system: "clan-alarm-1",
+  car_lift: "carlift-1", car_garage: "car-garage-1", large_car_garage: "car-garage-2", workshop: "workshop-building-1", warehouse: "storage-building-1", helipad: "helicopter-garage-1",
+  land_plot_title_district_1: "plot-sale-1", land_plot_title_district_2: "plot-sale-2", land_plot_title_district_3: "plot-sale-3",
+  settlement_title_district_1: "settlement-sale-1", settlement_title_district_2: "settlement-sale-2", settlement_title_district_3: "settlement-sale-3",
+  fukurou_tensa: "fukurou-tensa", royal_e: "royal-e", longhorn_wild: "longhorn-wild", buletti_soltempra: "buletti-soltempra",
+  longhorn_van: "longhorn-van", longhorn_titan: "longhorn-titan", royal_j: "royal-j", romanov_r8: "romanov-r8",
 };
 
 /// Shipments researched, with what each needs; or not, with everything that needs it.
@@ -448,33 +457,109 @@ function research(j: AppState["jail"], id: string, on: boolean) {
   j.researched = [...set];
 }
 
+/// The shipments screen as the game draws it, at the game's own spots (2560x1440 view).
+const SHIP_TOP = 40, SHIP_H = 1330;
+const tileXY = (t: string) => {
+  const r = t.charCodeAt(0), col = Number(t.slice(1));
+  const y = r >= 97 ? 88 + 96 * (r - 97) : 856 + 96 * (r - 65);
+  return [10 + 32 * col, y - SHIP_TOP] as const;
+};
+/// Branch picture spots on the middle line, for when the game's own picture is not saved yet.
+const BRANCH_X: Record<string, number> = { Documents: 202, Vehicles: 392, Construction: 616, Furnishings: 1128, Weapons: 1416, Production: 1768, Gear: 2056, Gadgets: 2344 };
+let shipZoom = 1;
+let shipTiles: Record<string, string> = {};
+let shipTilesAt = -1;
+
+function shipMap(done: Set<string>): string {
+  const mid = 660 - SHIP_TOP;
+  const lines = SHIPMENTS.map((x) => {
+    const [cx, cy] = tileXY(x.tile);
+    const up = cy < mid;
+    if (!x.requires) return `M${cx} ${cy + (up ? 27 : -27)}V${up ? 520 - SHIP_TOP : 800 - SHIP_TOP}`;
+    const [px, py] = tileXY(SHIP.get(x.requires)!.tile);
+    const turn = up ? cy + 48 : cy - 48;
+    return `M${px} ${py + (up ? -27 : 27)}V${turn}H${cx}V${cy + (up ? 27 : -27)}`;
+  }).join("");
+  const middle = shipTiles.middle
+    ? `<img class="smid" src="${shipTiles.middle}" alt="" draggable="false">`
+    : `<div class="smid plain"></div>${Object.entries(BRANCH_X).map(([b, x]) => `<span class="slab" style="left:${x - 80}px">${b}</span>`).join("")}`;
+  const tiles = SHIPMENTS.map((x) => {
+    const [cx, cy] = tileXY(x.tile);
+    const state = done.has(x.id) ? "done" : !x.requires || done.has(x.requires) ? "next" : "locked";
+    const pic = shipTiles[x.id] ? `<img src="${shipTiles[x.id]}" alt="" draggable="false">` : `<span>${x.name.replace(/ · /, " ")}</span>`;
+    return `<button class="stile ${state}${shipTiles[x.id] ? " pic" : ""}" style="left:${cx - 27}px;top:${cy - 27}px" aria-pressed="${state === "done"}" data-a="jail-ship" data-k="${x.id}"
+      title="${x.name} · ${x.research ? money(x.research) : "free"}${x.sentence ? ` · needs ${x.sentence} years` : ""}">${pic}</button>`;
+  }).join("");
+  return `<div class="shipview"><div class="shipcanvas"><div class="shipinner">${middle}<svg class="slines" viewBox="0 0 2560 ${SHIP_H}" aria-hidden="true"><path d="${lines}"/></svg>${tiles}</div></div></div>`;
+}
+
+/// Sizes the shipments map to its box: zoom 1 fits the whole tree, higher zooms in.
+function fitShip() {
+  const view = document.querySelector<HTMLElement>(".shipview");
+  if (!view) return;
+  const scale = (view.clientWidth / 2560) * shipZoom;
+  const canvas = view.firstElementChild as HTMLElement, inner = canvas.firstElementChild as HTMLElement;
+  canvas.style.width = `${2560 * scale}px`;
+  canvas.style.height = `${SHIP_H * scale}px`;
+  inner.style.transform = `scale(${scale})`;
+}
+
+/// Wheel zooms around the cursor; dragging the map pans it like the game's screen.
+function zoomShipAt(view: HTMLElement, next: number, cx: number, cy: number) {
+  const old = shipZoom;
+  shipZoom = Math.min(4, Math.max(1, next));
+  const k = shipZoom / old, r = view.getBoundingClientRect();
+  const x = view.scrollLeft + cx - r.left, y = view.scrollTop + cy - r.top;
+  fitShip();
+  view.scrollLeft = x * k - (cx - r.left);
+  view.scrollTop = y * k - (cy - r.top);
+}
+document.addEventListener("wheel", (e) => {
+  const view = (e.target as HTMLElement).closest?.<HTMLElement>(".shipview");
+  if (!view) return;
+  e.preventDefault();
+  zoomShipAt(view, shipZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
+}, { passive: false });
+let shipDrag: { view: HTMLElement; x: number; y: number; moved: boolean } | null = null;
+document.addEventListener("pointerdown", (e) => {
+  const view = (e.target as HTMLElement).closest?.<HTMLElement>(".shipview");
+  if (view && e.button === 0) shipDrag = { view, x: e.clientX, y: e.clientY, moved: false };
+});
+document.addEventListener("pointermove", (e) => {
+  if (!shipDrag) return;
+  const dx = e.clientX - shipDrag.x, dy = e.clientY - shipDrag.y;
+  if (!shipDrag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+  shipDrag.moved = true;
+  shipDrag.view.classList.add("dragging");
+  shipDrag.view.scrollLeft -= dx;
+  shipDrag.view.scrollTop -= dy;
+  shipDrag.x = e.clientX;
+  shipDrag.y = e.clientY;
+});
+document.addEventListener("pointerup", () => {
+  if (shipDrag?.moved) {
+    shipDrag.view.classList.remove("dragging");
+    // swallow the click that ends a drag so it does not toggle a tile
+    document.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
+  }
+  shipDrag = null;
+});
+
+function loadShipTiles() {
+  if (shipTilesAt === snap.state.jail.read_ms) return;
+  shipTilesAt = snap.state.jail.read_ms;
+  void invoke<Record<string, string>>("ship_tiles").then((m) => { shipTiles = m; if (tab === "Jail time") render(); }, () => {});
+}
+
 function pageJail(): string {
   const j = snap.state.jail, s = snap.summary.jail, done = new Set(j.researched);
   const dot = (i: number) => `<span class="dot" aria-hidden="true" style="background:${JAIL_COLOURS[i]}"></span>`;
   const reads = snap.state.settings.read_shipments;
   const status = !reads ? "Tick what you have researched." : j.read_ms ? `Read from the game ${ago(j.read_ms)}.` : "Open the shipments screen in game and this fills itself in.";
-  const branchTabs = BRANCHES.map((b) => {
+  const branchStats = BRANCHES.map((b) => {
     const all = SHIPMENTS.filter((x) => x.branch === b), n = all.filter((x) => done.has(x.id)).length;
-    return `<button class="btab" aria-pressed="${b === jailBranch}" data-a="jail-branch" data-k="${b}"><span class="row"><span>${b}</span><span class="muted num">${n}/${all.length}</span></span>
-      <span class="bar plain"><div style="width:${(100 * n) / all.length}%"></div></span></button>`;
+    return `<span class="bstat"><span>${b}</span><span class="num">${n}/${all.length}</span></span>`;
   }).join("");
-  // The branch as the game draws it: one research line per starting shipment, each
-  // shipment under the one it needs. Researched ones are lit like the game's tiles.
-  const inBranch = SHIPMENTS.filter((x) => x.branch === jailBranch);
-  const node = (x: Shipment, depth: number): string => {
-    const state = done.has(x.id) ? "done" : !x.requires || done.has(x.requires) ? "next" : "locked";
-    const kids = inBranch.filter((k) => k.requires === x.id).map((k) => node(k, depth + 1)).join("");
-    const need = x.sentence ? `<span class="muted">${x.sentence} yrs</span>` : "";
-    return `<button class="snode ${state}" style="margin-left:${depth * 14}px" aria-pressed="${state === "done"}" data-a="jail-ship" data-k="${x.id}"
-      title="${state === "done" ? "Researched" : state === "next" ? "Can be researched next" : "Needs the one above first"}">
-      <span class="lv">${ROMAN[x.level - 1] ?? ""}</span><span class="grow">${x.name}</span>${need}<span class="num">${x.research ? money(x.research) : "free"}</span></button>${kids}`;
-  };
-  const lines = inBranch.filter((x) => !x.requires).map((root) => {
-    const sub = (id: string): Shipment[] => inBranch.filter((k) => k.requires === id).flatMap((k) => [k, ...sub(k.id)]);
-    const all = [root, ...sub(root.id)], n = all.filter((x) => done.has(x.id)).length;
-    return `<div class="sline"><div class="row muted"><span>${root.name.replace(/ · .*/, "")}</span><span class="num">${n}/${all.length}</span></div>${node(root, 0)}</div>`;
-  }).join("");
-  const branchValue = inBranch.filter((x) => done.has(x.id)).reduce((t, x) => t + x.research, 0);
   // Only what has been researched can be bought, so offer that once anything is.
   const can = (id: string) => done.size === 0 || done.has(id) || (j.owned[id] ?? 0) > 0;
   const has = (id: string) => (j.owned[id] ?? 0) > 0;
@@ -509,11 +594,16 @@ function pageJail(): string {
     section("Land plot", ["land_plot_title_district_1", "land_plot_title_district_2", "land_plot_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "land")),
     section("Settlement title", ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "settle")),
   ].filter(Boolean).join("");
+  const carId = CARS.find(has);
+  const car = `<div class="osec"><div class="row"><span class="hd">Car</span><span class="muted num">${s.parts[5] + s.parts[6] ? money(s.parts[5] + s.parts[6]) : ""}</span></div>
+    <div class="otiles cars">${CARS.map((id) => tile(id, name(id), "car")).join("")}</div>
+    ${carId ? `<div class="carups">${CAR_UPS.map(([label, ids]) => `<div class="carup"><span>${label}</span><span class="seg">${tog("None", !ids.some(has), "jail-up", `data-k="" data-g="${label}"`)}${ids.map((id) => {
+      const lv = SHIP.get(id)?.level ?? 1;
+      return `<button class="tog r${lv}" aria-pressed="${has(id)}" data-a="jail-up" data-k="${id}" data-g="${label}" title="${name(id)} · ${money(SHIP.get(id)?.buy ?? 0)}">${RARITY[lv - 1]}</button>`;
+    }).join("")}</span></div>`).join("")}</div>` : ""}</div>`;
   const wide = [
-    section("Cars", SHIPMENTS.filter((x) => x.owned === "cars").map((x) => x.id), (ids) => many(ids), 5),
-    section("Car parts", SHIPMENTS.filter((x) => x.owned === "car_parts").map((x) => x.id), toggles, 6),
+    car,
     section("Grow room and lab", prod, (ids) => toggles(ids) + `<div><button class="btn" data-a="jail-fill-prod">Copy from Grow room and Chem Lab</button></div>`, 8),
-    section("Furniture", SHIPMENTS.filter((x) => x.owned === "furniture").map((x) => x.id), toggles, 9),
   ].filter(Boolean).join("");
   const next = s.capped ? "At the 40 year cap." : `${money(s.to_next_year ?? 0)} more adds a year.`;
   const total = s.parts.reduce((a, b) => a + b, 0) || 1;
@@ -521,11 +611,11 @@ function pageJail(): string {
   const legend = s.parts.map((v, i) => v > 0 ? `<div class="row"><span class="mid wrap">${dot(i)}<span>${JAIL_NAMES[i]}</span></span><span class="num">${money(v)}</span></div>` : "").join("");
   return `<div class="split">
     <div class="main">
-      <section class="card"><div class="row"><h2>Shipments researched</h2><span class="muted">${status}</span></div>
-        <div class="btabs">${branchTabs}</div>
-        <div class="row"><span class="hd">${jailBranch}</span><span class="muted">${money(branchValue)} counted in full</span></div>
-        <div class="slines">${lines}</div></section>
-      <section class="card"><h2>What you own <span class="muted">counts at 40% of price</span></h2>
+      <section class="card"><div class="row"><h2>Shipments researched</h2><span class="wrap mid"><span class="muted">${status}</span>
+          <span class="step"><button class="btn" aria-label="Zoom out" data-a="ship-zoom" data-n="-1">−</button><button class="btn" aria-label="Fit" data-a="ship-zoom" data-n="0">Fit</button><button class="btn" aria-label="Zoom in" data-a="ship-zoom" data-n="1">+</button></span></span></div>
+        ${shipMap(done)}
+        <div class="wrap bstats">${branchStats}</div></section>
+      <section class="card"><h2>Property <span class="muted">counts at 40% of price</span></h2>
         <div class="osecs">${groups}</div>${wide}</section>
       <section class="card"><h2>Cash and the rest</h2>
         <label class="row"><span class="mid wrap">${dot(1)}<span>Cash <span class="muted">in full</span></span></span>
@@ -749,7 +839,12 @@ function render() {
   const active = document.activeElement;
   if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && $("page").contains(active)) return;
   const at = setupStep();
+  const sv = document.querySelector<HTMLElement>(".shipview"), keep = sv ? [sv.scrollLeft, sv.scrollTop] : null;
+  if (!setup && tab === "Jail time") loadShipTiles();
   $("page").innerHTML = setup ? pageSetup(snap, SETUP_PARTS) : PAGES[tab]();
+  fitShip();
+  const nv = document.querySelector<HTMLElement>(".shipview");
+  if (nv && keep) [nv.scrollLeft, nv.scrollTop] = keep;
   // A new step starts at the top, not where the last one was scrolled to.
   if (setup && at !== shownStep) window.scrollTo(0, 0);
   shownStep = setup ? at : -1;
@@ -814,7 +909,6 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     if (k >= 0) p.fuses[k] = findTarget(p.target)?.fuse_slots ?? 0;
   }),
   "jail-grow": () => edit((s) => { s.jail.include_grow_room = !s.jail.include_grow_room; }),
-  "jail-branch": (d) => { jailBranch = d.k!; render(); },
   "jail-ship": (d) => edit((s) => research(s.jail, d.k!, !s.jail.researched.includes(d.k!))),
   "jail-own": (d) => edit((s) => { const n = Math.max(0, Math.min(999, (s.jail.owned[d.k!] ?? 0) + Number(d.n))); if (n) s.jail.owned[d.k!] = n; else delete s.jail.owned[d.k!]; }),
   "jail-pick": (d) => edit((s) => {
@@ -823,6 +917,17 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     if (on) delete o[id]; else o[id] = 1;
   }),
   "jail-fill-prod": () => edit(fillProduction),
+  "jail-up": (d) => edit((s) => {
+    const ids = CAR_UPS.find((u) => u[0] === d.g)?.[1] ?? [];
+    for (const id of ids) delete s.jail.owned[id];
+    if (d.k) s.jail.owned[d.k] = 1;
+  }),
+  "ship-zoom": (d) => {
+    const n = Number(d.n), view = document.querySelector<HTMLElement>(".shipview");
+    if (!view) return;
+    const r = view.getBoundingClientRect();
+    zoomShipAt(view, n === 0 ? 1 : shipZoom * (n > 0 ? 1.5 : 1 / 1.5), r.left + r.width / 2, r.top + r.height / 2);
+  },
   "tier-toggle": (d) => edit((s) => { const t = d.k as Tier, h = s.settings.hidden_tiers; s.settings.hidden_tiers = h.includes(t) ? h.filter((x) => x !== t) : [...h, t]; }),
   "tier-show": (d) => edit((s) => { s.settings.hidden_tiers = s.settings.hidden_tiers.filter((x) => x !== d.k); }),
   "set-hide": (d) => edit((s) => { const n = Number(d.n); if (!s.settings.hidden_sets.includes(n)) s.settings.hidden_sets.push(n); }),

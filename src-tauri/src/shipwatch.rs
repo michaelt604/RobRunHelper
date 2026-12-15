@@ -7,7 +7,7 @@
 use crate::gamewin::{capture, GameWindow};
 use crate::{log, wall_ms, AppCtx};
 use rob_run_core::grid::Rect;
-use rob_run_core::shipscreen::{band, band_looks_right, read};
+use rob_run_core::shipscreen::{band, band_looks_right, layout, middle_rect, read, tile_rect};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -45,7 +45,11 @@ fn run(app: AppHandle) {
             last = None;
             continue;
         }
-        let Some(seen) = capture(view.client).and_then(|b| read(&b, w, h)) else {
+        let Some(bytes) = capture(view.client) else {
+            last = None;
+            continue;
+        };
+        let Some(seen) = read(&bytes, w, h) else {
             last = None;
             continue;
         };
@@ -62,10 +66,14 @@ fn run(app: AppHandle) {
                 .apply_read(seen.iter().map(|(k, v)| (*k, *v)), wall_ms());
             if changed {
                 log::line(&format!("read the shipments screen: {} researched (was {researched_before}), {} of {} tiles read",
-                    state.jail.researched.len(), seen.len(), rob_run_core::shipscreen::LAYOUT.len()));
+                    state.jail.researched.len(), seen.len(), rob_run_core::shipscreen::layout().len()));
             }
             changed
         };
+        // The page draws the tree with the game's own tiles, cut from this picture.
+        if changed || !tiles_saved() {
+            save_tiles(&bytes, w, h);
+        }
         // Saved either way so the page can say when the screen was last read.
         ctx.save();
         let _ = app.emit("changed", ());
@@ -73,4 +81,57 @@ fn run(app: AppHandle) {
         // Nothing new will show until the player researches something; look less often.
         std::thread::sleep(Duration::from_secs(if changed { 2 } else { 5 }));
     }
+}
+
+/// Folder of the tile pictures cut from the last shipments screen read.
+pub fn tiles_dir() -> Option<std::path::PathBuf> {
+    crate::gameart::dir().map(|d| d.join("shipments"))
+}
+
+fn tiles_saved() -> bool {
+    tiles_dir().is_some_and(|d| d.join("middle.png").exists())
+}
+
+/// Cuts every shipment's tile and the middle band (Lenny and the branch pictures) out of
+/// a picture of the shipments screen and saves them as PNGs for the Jail time page.
+fn save_tiles(bgrx: &[u8], w: u32, h: u32) {
+    let Some(dir) = tiles_dir() else { return };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let mut saved = 0;
+    for &(id, row, col) in layout() {
+        if let Some((x, y, size)) = tile_rect(row, col, w, h) {
+            if save_cut(bgrx, w, h, (x, y, size, size), &dir.join(format!("{id}.png"))) {
+                saved += 1;
+            }
+        }
+    }
+    save_cut(bgrx, w, h, middle_rect(w, h), &dir.join("middle.png"));
+    log::line(&format!("saved {saved} shipment tile pictures"));
+}
+
+fn save_cut(bgrx: &[u8], w: u32, h: u32, (x, y, cw, ch): (i32, i32, i32, i32), path: &std::path::Path) -> bool {
+    if x < 0 || y < 0 || cw <= 0 || ch <= 0 || (x + cw) as u32 > w || (y + ch) as u32 > h {
+        return false;
+    }
+    let mut rgba = Vec::with_capacity((cw * ch * 4) as usize);
+    for row in y..y + ch {
+        let start = ((row as u32 * w + x as u32) * 4) as usize;
+        for p in bgrx[start..start + (cw * 4) as usize].chunks_exact(4) {
+            rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
+        }
+    }
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, cw as u32, ch as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let Ok(mut wr) = enc.write_header() else { return false };
+        if wr.write_image_data(&rgba).is_err() {
+            return false;
+        }
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, &out).and_then(|()| std::fs::rename(&tmp, path)).is_ok()
 }
