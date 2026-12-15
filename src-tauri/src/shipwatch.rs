@@ -118,7 +118,7 @@ fn save_cut(bgrx: &[u8], w: u32, h: u32, (x, y, cw, ch): (i32, i32, i32, i32), p
     let mut rgba = Vec::with_capacity((cw * ch * 4) as usize);
     for row in y..y + ch {
         let start = ((row as u32 * w + x as u32) * 4) as usize;
-        for p in bgrx[start..start + (cw * 4) as usize].chunks_exact(4) {
+        for p in bgrx[start..start + (cw * 4) as usize].as_chunks::<4>().0 {
             rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
         }
     }
