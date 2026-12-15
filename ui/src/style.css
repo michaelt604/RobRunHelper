@@ -277,10 +277,11 @@ svg.slines path { fill: none; stroke: #8f8e88; stroke-width: 2; }
 .stile:hover { outline: 3px solid var(--text); outline-offset: 1px; }
 .bstats { gap: 6px 14px; font-size: 13px; color: var(--muted); }
 .bstat { display: inline-flex; gap: 6px; }
-.seg { display: inline-flex; gap: 4px; }
-.seg .tog { min-height: 34px; }
-.tog.r1[aria-pressed="true"] { border-color: var(--uncommon); } .tog.r2[aria-pressed="true"] { border-color: var(--epic); } .tog.r3[aria-pressed="true"] { border-color: var(--legendary); }
-.carups { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; align-items: center; margin-top: 10px; }
-.carup { display: contents; }
-.carup .seg { justify-self: start; }
-.otiles.cars { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+.otiles.carslots { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.tier.own .sub { font-size: 12px; color: var(--muted); }
+.tier.own .art { position: relative; }
+.tier.own .cnt { position: absolute; right: 6px; bottom: 4px; font-size: 13px; color: var(--text); text-shadow: 0 1px 2px #000; }
+.tier.own.none .art { background: var(--inset); }
+.tier.own.t1[aria-pressed="true"] { border-color: var(--uncommon); } .tier.own.t2[aria-pressed="true"] { border-color: var(--epic); } .tier.own.t3[aria-pressed="true"] { border-color: var(--legendary); }
+.tier.own.slot[aria-expanded="true"] { border-color: var(--gold); }
+.carmenu { margin-top: 8px; padding: 10px; background: #2a2a29; border-radius: 4px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }

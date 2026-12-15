@@ -419,14 +419,35 @@ const OWNED: [string, string][] = [["base", "Base"], ["security", "Fuses and ala
 const JAIL_COLOURS = ["#F2B72E", "#ECEBE6", "#60DC80", "#C48CFF", "#E07F7F", "#7FB0E0", "#5C8FC2", "#D9A25F", "#9FD39F", "#B9A0D9", "#A9A89F"];
 const JAIL_NAMES = ["Shipments", "Cash", "Grow room bushes", ...OWNED.map((o) => o[1]), "Other"];
 const CARS = ["fukurou_tensa", "longhorn_van", "royal_e", "longhorn_titan", "longhorn_wild", "royal_j", "buletti_soltempra", "romanov_r8"];
-/// Car upgrades: each slot holds one part, from the cheapest to the best.
-const CAR_UPS: [string, string[]][] = [
-  ["ECU", ["ecu", "improved_ecu", "high_performance_ecu"]], ["Turbo", ["turbo_kit", "improved_turbo_kit"]],
-  ["Intercooler", ["intercooler", "improved_intercooler"]], ["Steering", ["steering_rack", "reinforced_steering_rack"]],
-  ["Racing rotor", ["racing_rotor"]], ["Cargo rack", ["cargo_rack", "reinforced_cargo_rack"]],
-  ["Trunk bags", ["trunk_bags", "large_trunk_bags", "spacious_trunk_bags"]], ["Police radio", ["police_radio_car"]],
+/// Car upgrade slots: label, picture, parts from the cheapest to the best.
+const CAR_UPS: [string, string, string[]][] = [
+  ["ECU", "car-ecu", ["ecu", "improved_ecu", "high_performance_ecu"]], ["Turbo", "car-turbo", ["turbo_kit", "improved_turbo_kit"]],
+  ["Intercooler", "car-cooling", ["intercooler", "improved_intercooler"]], ["Steering", "car-steering", ["steering_rack", "reinforced_steering_rack"]],
+  ["Racing rotor", "car-rotor", ["racing_rotor"]], ["Cargo rack", "car-cargo", ["cargo_rack", "reinforced_cargo_rack"]],
+  ["Trunk bags", "car-trunk", ["trunk_bags", "large_trunk_bags", "spacious_trunk_bags"]], ["Police radio", "car-radio", ["police_radio_car"]],
 ];
-const RARITY = ["Green", "Purple", "Legendary"];
+/// Trunk bag and cargo rack places per car (metaforge.app vehicle guide; Romanov R8 not listed there, guessed like the Buletti).
+const CAR_SLOTS: Record<string, { trunk: number; cargo: number }> = {
+  fukurou_tensa: { trunk: 1, cargo: 1 }, longhorn_van: { trunk: 2, cargo: 3 }, royal_e: { trunk: 1, cargo: 1 }, longhorn_titan: { trunk: 2, cargo: 1 },
+  longhorn_wild: { trunk: 1, cargo: 1 }, royal_j: { trunk: 3, cargo: 2 }, buletti_soltempra: { trunk: 1, cargo: 0 }, romanov_r8: { trunk: 1, cargo: 0 },
+};
+/// How many of a part the car takes: every trunk bag and cargo rack place is filled.
+function carCount(car: string | undefined, slot: string): number {
+  const c = car ? CAR_SLOTS[car] : undefined;
+  if (!c) return 0;
+  return slot === "Trunk bags" ? c.trunk : slot === "Cargo rack" ? c.cargo : 1;
+}
+/// Keeps parts in step with the car: right counts, nothing without a car.
+function fitCarParts(o: Record<string, number>) {
+  const car = CARS.find((id) => (o[id] ?? 0) > 0);
+  for (const [slot, , ids] of CAR_UPS) for (const id of ids) {
+    if (!o[id]) continue;
+    const n = carCount(car, slot);
+    if (n) o[id] = n; else delete o[id];
+  }
+}
+const RARITY = ["Uncommon", "Epic", "Legendary"];
+let carMenu = "";
 const FUSES = ["electronic_fuse_uncommon", "electronic_fuse_epic", "electronic_fuse_legendary"];
 /// Pick-one groups: owning one of them means owning none of the others.
 const OWN_GROUPS: Record<string, string[]> = {
@@ -545,6 +566,8 @@ document.addEventListener("pointerup", () => {
   shipDrag = null;
 });
 
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && carMenu) { carMenu = ""; render(); } });
+
 function loadShipTiles() {
   if (shipTilesAt === snap.state.jail.read_ms) return;
   shipTilesAt = snap.state.jail.read_ms;
@@ -595,12 +618,34 @@ function pageJail(): string {
     section("Settlement title", ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "settle")),
   ].filter(Boolean).join("");
   const carId = CARS.find(has);
+  const lvOf = (id?: string) => (id ? SHIP.get(id)?.level ?? 1 : 0);
+  /// A slot tile: picture on its tier colour, opens its picker.
+  const slot = (key: string, art: string, label: string, sub: string, lv: number, extra = "") =>
+    `<button class="tier own slot ${lv ? `t${lv}` : "none"}" aria-pressed="${carMenu === key}" aria-expanded="${carMenu === key}" data-a="car-menu" data-k="${key}" title="${label}">
+      <span class="art">${icon(art)}${extra}</span><span>${label}</span><span class="sub">${sub}</span></button>`;
+  const opt = (action: string, group: string, id: string, art: string, label: string, sub: string, lv: number, on: boolean) =>
+    `<button class="tier own ${lv ? `t${lv}` : "none"}" aria-pressed="${on}" data-a="${action}" data-k="${id}" data-g="${group}">
+      <span class="art">${icon(art)}</span><span>${label}</span><span class="sub">${sub}</span></button>`;
+  const ups = carId ? CAR_UPS.filter(([lbl]) => carCount(carId, lbl) > 0) : [];
+  const tiles = [slot("car", OWN_ART[carId ?? ""] ?? "", carId ? name(carId) : "Pick a car", carId ? money((SHIP.get(carId)?.buy ?? 0)) : "", 0)]
+    .concat(ups.map(([lbl, art, ids]) => {
+      const on = ids.find(has), n = carCount(carId, lbl);
+      return slot(lbl, art, lbl, on ? RARITY[lvOf(on) - 1] : "None", lvOf(on), n > 1 ? `<span class="cnt">×${n}</span>` : "");
+    })).join("");
+  let menu = "";
+  if (carMenu === "car") {
+    menu = [opt("jail-car", "", "", "", "No car", "", 0, !carId)].concat(CARS.filter(can).map((id) => opt("jail-car", "", id, OWN_ART[id] ?? "", name(id), money(SHIP.get(id)?.buy ?? 0), 0, id === carId))).join("");
+  } else if (carId) {
+    const u = ups.find((x) => x[0] === carMenu);
+    if (u) {
+      const [lbl, art, ids] = u, n = carCount(carId, lbl);
+      menu = [opt("jail-up", lbl, "", art, "None", "", 0, !ids.some(has))]
+        .concat(ids.map((id) => opt("jail-up", lbl, id, art, RARITY[lvOf(id) - 1], `${name(id)} · ${money((SHIP.get(id)?.buy ?? 0) * n)}${n > 1 ? ` for ${n}` : ""}`, lvOf(id), has(id)))).join("");
+    }
+  }
   const car = `<div class="osec"><div class="row"><span class="hd">Car</span><span class="muted num">${s.parts[5] + s.parts[6] ? money(s.parts[5] + s.parts[6]) : ""}</span></div>
-    <div class="otiles cars">${CARS.map((id) => tile(id, name(id), "car")).join("")}</div>
-    ${carId ? `<div class="carups">${CAR_UPS.map(([label, ids]) => `<div class="carup"><span>${label}</span><span class="seg">${tog("None", !ids.some(has), "jail-up", `data-k="" data-g="${label}"`)}${ids.map((id) => {
-      const lv = SHIP.get(id)?.level ?? 1;
-      return `<button class="tog r${lv}" aria-pressed="${has(id)}" data-a="jail-up" data-k="${id}" data-g="${label}" title="${name(id)} · ${money(SHIP.get(id)?.buy ?? 0)}">${RARITY[lv - 1]}</button>`;
-    }).join("")}</span></div>`).join("")}</div>` : ""}</div>`;
+    <div class="otiles carslots">${tiles}</div>
+    ${menu ? `<div class="carmenu otiles">${menu}</div>` : ""}</div>`;
   const wide = [
     car,
     section("Grow room and lab", prod, (ids) => toggles(ids) + `<div><button class="btn" data-a="jail-fill-prod">Copy from Grow room and Chem Lab</button></div>`, 8),
@@ -917,11 +962,18 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     if (on) delete o[id]; else o[id] = 1;
   }),
   "jail-fill-prod": () => edit(fillProduction),
-  "jail-up": (d) => edit((s) => {
-    const ids = CAR_UPS.find((u) => u[0] === d.g)?.[1] ?? [];
+  "jail-up": (d) => { carMenu = ""; edit((s) => {
+    const ids = CAR_UPS.find((u) => u[0] === d.g)?.[2] ?? [];
     for (const id of ids) delete s.jail.owned[id];
     if (d.k) s.jail.owned[d.k] = 1;
-  }),
+    fitCarParts(s.jail.owned);
+  }); },
+  "jail-car": (d) => { carMenu = ""; edit((s) => {
+    for (const id of CARS) delete s.jail.owned[id];
+    if (d.k) s.jail.owned[d.k] = 1;
+    fitCarParts(s.jail.owned);
+  }); },
+  "car-menu": (d) => { carMenu = carMenu === d.k ? "" : d.k!; render(); },
   "ship-zoom": (d) => {
     const n = Number(d.n), view = document.querySelector<HTMLElement>(".shipview");
     if (!view) return;

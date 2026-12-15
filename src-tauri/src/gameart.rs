@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// Bumped when what is built here changes, so older caches are rebuilt.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Counts finished builds, so the overlay knows to load the new thumbnails.
@@ -72,7 +72,7 @@ const RAID_ICONS: [(&str, &str); 16] = [
 
 /// Jail time page pictures for owned things. Looked up both as sprite names and as item
 /// ids, since the game names some pictures one way and some the other.
-const JAIL_ICONS: [(&str, &str); 21] = [
+const JAIL_ICONS: [(&str, &str); 29] = [
     ("fuse-2", "defense_module_2"),
     ("fuse-3", "defense_module_3"),
     ("carlift-1", "carlift_1"),
@@ -94,6 +94,14 @@ const JAIL_ICONS: [(&str, &str); 21] = [
     ("longhorn-titan", "longhorn_titan"),
     ("royal-j", "royal_j"),
     ("romanov-r8", "romanov_r8"),
+    ("car-ecu", "car_ecu_1"),
+    ("car-turbo", "car_turbocharger_1"),
+    ("car-cooling", "car_engine_cooling_1"),
+    ("car-steering", "car_steering_rack_1"),
+    ("car-rotor", "car_suspension_1"),
+    ("car-cargo", "car_cargo_1"),
+    ("car-trunk", "car_inventory_1"),
+    ("car-radio", "car_police_radio_1"),
 ];
 
 pub fn init(config_dir: &Path) {
