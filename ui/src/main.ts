@@ -447,6 +447,17 @@ function fitCarParts(o: Record<string, number>) {
   }
 }
 const RARITY = ["Uncommon", "Epic", "Legendary"];
+/// Raid target behind each owned building, for its fuse places (Raid page numbers).
+const FUSE_HOLDERS: Record<string, string> = {
+  trailer: "home_1", small_house: "home_2", mesh_fence: "wall_2", metal_fence: "wall_3", concrete_fence: "wall_4",
+  car_garage: "car_garage_1", large_car_garage: "car_garage_2", warehouse: "storage_building_1", workshop: "workshop_building_1",
+  grow_room: "narco_farm_1", chemical_laboratory: "meth_lab_1",
+};
+/// The most fuses the owned buildings take: home, one fence panel, garage and the other buildings.
+function fuseMax(o: Record<string, number>): number {
+  const n = Object.entries(FUSE_HOLDERS).reduce((a, [id, t]) => a + ((o[id] ?? 0) > 0 ? findTarget(t)?.fuse_slots ?? 0 : 0), 0);
+  return Math.max(1, n);
+}
 let carMenu = "";
 const FUSES = ["electronic_fuse_uncommon", "electronic_fuse_epic", "electronic_fuse_legendary"];
 /// Pick-one groups: owning one of them means owning none of the others.
@@ -507,8 +518,11 @@ function shipMap(done: Set<string>): string {
   const tiles = SHIPMENTS.map((x) => {
     const [cx, cy] = tileXY(x.tile);
     const state = done.has(x.id) ? "done" : !x.requires || done.has(x.requires) ? "next" : "locked";
-    const pic = shipTiles[x.id] ? `<img src="${shipTiles[x.id]}" alt="" draggable="false">` : `<span>${x.name.replace(/ · /, " ")}</span>`;
-    return `<button class="stile ${state}${shipTiles[x.id] ? " pic" : ""}" style="left:${cx - 27}px;top:${cy - 27}px" aria-pressed="${state === "done"}" data-a="jail-ship" data-k="${x.id}"
+    // The game's own picture for it; else the tile cut from the last screen read; else its name.
+    const art = icons[`ship-${x.id.replace(/_/g, "-")}`], crop = !art && shipTiles[x.id];
+    const pic = art ? `<img class="ico" src="${art}" alt="" draggable="false"><i>${ROMAN[x.level - 1] ?? ""}</i>`
+      : crop ? `<img src="${crop}" alt="" draggable="false">` : `<span>${x.name.replace(/ · /, " ")}</span>`;
+    return `<button class="stile ${state}${crop ? " pic" : ""}" style="left:${cx - 27}px;top:${cy - 27}px" aria-pressed="${state === "done"}" data-a="jail-ship" data-k="${x.id}"
       title="${x.name} · ${x.research ? money(x.research) : "free"}${x.sentence ? ` · needs ${x.sentence} years` : ""}">${pic}</button>`;
   }).join("");
   return `<div class="shipview"><div class="shipcanvas"><div class="shipinner">${middle}<svg class="slines" viewBox="0 0 2560 ${SHIP_H}" aria-hidden="true"><path d="${lines}"/></svg>${tiles}</div></div></div>`;
@@ -583,8 +597,6 @@ function pageJail(): string {
     const all = SHIPMENTS.filter((x) => x.branch === b), n = all.filter((x) => done.has(x.id)).length;
     return `<span class="bstat"><span>${b}</span><span class="num">${n}/${all.length}</span></span>`;
   }).join("");
-  // Only what has been researched can be bought, so offer that once anything is.
-  const can = (id: string) => done.size === 0 || done.has(id) || (j.owned[id] ?? 0) > 0;
   const has = (id: string) => (j.owned[id] ?? 0) > 0;
   const name = (id: string) => SHIP.get(id)?.name.replace(/ · /, " ") ?? id;
   /// A picture tile that is on or off. `one` names the pick-one group it belongs to.
@@ -592,8 +604,7 @@ function pageJail(): string {
     `<button class="tier own ${cls}" aria-pressed="${has(id)}" data-a="jail-pick" data-k="${id}" data-g="${one}" title="${name(id)} · ${money(SHIP.get(id)?.buy ?? 0)}">
       <span class="art">${icon(OWN_ART[id] ?? "")}</span><span>${label}</span></button>`;
   const section = (title: string, ids: string[], body: (ids: string[]) => string, part = -1) => {
-    const shown = ids.filter(can);
-    if (!shown.length) return "";
+    const shown = ids;
     const value = part >= 0 ? s.parts[part] : shown.reduce((a, id) => a + (j.owned[id] ?? 0) * (SHIP.get(id)?.buy ?? 0) * 0.4, 0);
     return `<div class="osec"><div class="row"><span class="hd">${title}</span><span class="muted num">${value ? money(value) : ""}</span></div>${body(shown)}</div>`;
   };
@@ -636,7 +647,7 @@ function pageJail(): string {
     })).join("");
   let menu = "";
   if (carMenu === "car") {
-    menu = [opt("jail-car", "", "", "", "No car", "", 0, !carId)].concat(CARS.filter(can).map((id) => opt("jail-car", "", id, OWN_ART[id] ?? "", name(id), money(SHIP.get(id)?.buy ?? 0), 0, id === carId))).join("");
+    menu = [opt("jail-car", "", "", "", "No car", "", 0, !carId)].concat(CARS.map((id) => opt("jail-car", "", id, OWN_ART[id] ?? "", name(id), money(SHIP.get(id)?.buy ?? 0), 0, id === carId))).join("");
   } else if (carId) {
     const u = ups.find((x) => x[0] === carMenu);
     if (u) {
@@ -886,12 +897,14 @@ function render() {
   const active = document.activeElement;
   if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && $("page").contains(active)) return;
   const at = setupStep();
-  const sv = document.querySelector<HTMLElement>(".shipview"), keep = sv ? [sv.scrollLeft, sv.scrollTop] : null;
+  const sv = document.querySelector<HTMLElement>(".shipview"), keep = sv ? [sv.scrollLeft, sv.scrollTop] : null, pageY = window.scrollY;
   if (!setup && tab === "Jail time") loadShipTiles();
   $("page").innerHTML = setup ? pageSetup(snap, SETUP_PARTS) : PAGES[tab]();
   fitShip();
   const nv = document.querySelector<HTMLElement>(".shipview");
   if (nv && keep) [nv.scrollLeft, nv.scrollTop] = keep;
+  // The new page is briefly shorter while the map sizes itself, which would drop the window to the top.
+  if (!setup) window.scrollTo(0, pageY);
   // A new step starts at the top, not where the last one was scrolled to.
   if (setup && at !== shownStep) window.scrollTo(0, 0);
   shownStep = setup ? at : -1;
@@ -957,11 +970,20 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
   }),
   "jail-grow": () => edit((s) => { s.jail.include_grow_room = !s.jail.include_grow_room; }),
   "jail-ship": (d) => edit((s) => research(s.jail, d.k!, !s.jail.researched.includes(d.k!))),
-  "jail-own": (d) => edit((s) => { const n = Math.max(0, Math.min(999, (s.jail.owned[d.k!] ?? 0) + Number(d.n))); if (n) s.jail.owned[d.k!] = n; else delete s.jail.owned[d.k!]; }),
+  "jail-own": (d) => edit((s) => {
+    const o = s.jail.owned, cur = o[d.k!] ?? 0, up = Number(d.n) > 0;
+    // Shift-click jumps to the most fuses your buildings take, or down to one.
+    const n = d.shift ? (up ? Math.max(cur, fuseMax(o)) : Math.min(cur, 1)) : Math.max(0, Math.min(999, cur + Number(d.n)));
+    if (n) o[d.k!] = n; else delete o[d.k!];
+  }),
   "jail-pick": (d) => edit((s) => {
     const o = s.jail.owned, id = d.k!, on = (o[id] ?? 0) > 0;
+    const count = Object.values(o).length ? Math.max(...FUSES.map((f) => o[f] ?? 0)) : 0;
     for (const other of OWN_GROUPS[d.g ?? ""] ?? []) delete o[other];
-    if (on) delete o[id]; else o[id] = 1;
+    if (on && !d.shift) delete o[id];
+    // A new fuse level keeps the count; shift-click fills every fuse place.
+    else o[id] = FUSES.includes(id) ? (d.shift ? fuseMax(o) : Math.max(1, count)) : 1;
+    fitCarParts(o);
   }),
   "jail-fill-prod": () => edit(fillProduction),
   "jail-up": (d) => { carMenu = ""; edit((s) => {
@@ -1029,7 +1051,7 @@ async function installUpdate() {
 
 document.addEventListener("click", (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>("[data-a]");
-  if (el) actions[el.dataset.a!]?.(el.dataset);
+  if (el) actions[el.dataset.a!]?.({ ...el.dataset, shift: e.shiftKey ? "1" : "" });
 });
 
 document.addEventListener("input", (e) => {

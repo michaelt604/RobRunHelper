@@ -36,6 +36,9 @@ pub struct Shipment {
     /// Its tile on the game's shipments screen: row letter (`a`-`e` above Lenny's line,
     /// `A`-`F` below) and column number, as `shipscreen` reads them.
     pub tile: String,
+    /// The game's picture for it (sprite name or item id), for the app's shipments map.
+    #[serde(default)]
+    pub art: String,
 }
 
 pub fn shipments() -> &'static [Shipment] {

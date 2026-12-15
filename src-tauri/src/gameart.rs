@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// Bumped when what is built here changes, so older caches are rebuilt.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Counts finished builds, so the overlay knows to load the new thumbnails.
@@ -219,8 +219,10 @@ fn build(bundles: &Path, dir: &Path) -> Result<(), String> {
     let templates = icons::build_templates(bundles, rob_run_core::vision::CANONICAL_SLOT)?;
     write(&dir.join("templates.bin"), &templates)?;
 
-    let sprites: Vec<&str> = PAGE_ICONS.iter().chain(&JAIL_ICONS).map(|p| p.1).chain([TAX_ICON.1]).collect();
-    let items: Vec<&str> = TIMER_ICONS.iter().chain(&RAID_ICONS).chain(&JAIL_ICONS).map(|p| p.1).collect();
+    let ships = rob_run_core::jail::shipments();
+    let arts = || ships.iter().map(|s| s.art.as_str()).filter(|a| !a.is_empty());
+    let sprites: Vec<&str> = PAGE_ICONS.iter().chain(&JAIL_ICONS).map(|p| p.1).chain([TAX_ICON.1]).chain(arts()).collect();
+    let items: Vec<&str> = TIMER_ICONS.iter().chain(&RAID_ICONS).chain(&JAIL_ICONS).map(|p| p.1).chain(arts()).collect();
     let found = icons::pictures(bundles, &sprites, &items)?;
     for (file, name) in TIMER_ICONS.iter().chain([&TAX_ICON]) {
         if let Some(icon) = found.get(*name) {
@@ -230,6 +232,12 @@ fn build(bundles: &Path, dir: &Path) -> Result<(), String> {
     for (file, name) in PAGE_ICONS.iter().chain(&RAID_ICONS).chain(&JAIL_ICONS) {
         if let Some(icon) = found.get(*name) {
             write(&ui.join(format!("{file}.png")), &png(&icons::fit(icon, 128))?)?;
+        }
+    }
+    // One small picture per shipment for the shipments map, named ship-<id with dashes>.
+    for s in ships {
+        if let Some(icon) = found.get(s.art.as_str()) {
+            write(&ui.join(format!("ship-{}.png", s.id.replace('_', "-"))), &png(&icons::fit(icon, 64))?)?;
         }
     }
     Ok(())

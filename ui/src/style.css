@@ -271,6 +271,10 @@ svg.slines path { fill: none; stroke: #8f8e88; stroke-width: 2; }
 .stile span { font-size: 9px; line-height: 1.05; padding: 2px; text-align: center; }
 .stile img { width: 100%; height: 100%; object-fit: cover; }
 .stile.pic { border-width: 0; }
+.stile img.ico { width: 44px; height: 44px; object-fit: contain; filter: grayscale(0.8) brightness(0.7); }
+.stile.next img.ico { filter: grayscale(0.4) brightness(0.8); }
+.stile.done img.ico { filter: none; }
+.stile i { position: absolute; left: 3px; top: 1px; font-size: 10px; font-style: normal; color: inherit; opacity: 0.8; }
 .stile.done { background: #9a9993; color: #151614; }
 .stile.next { border-color: #8f8e88; color: var(--text); }
 .stile.done.pic { outline: 3px solid var(--gold); outline-offset: 1px; }
