@@ -418,7 +418,7 @@ const OWNED: [string, string][] = [["base", "Base"], ["security", "Fuses and ala
 /// Colours and names of the jail time sources, in the order of `summary.jail.parts`.
 const JAIL_COLOURS = ["#F2B72E", "#ECEBE6", "#60DC80", "#C48CFF", "#E07F7F", "#7FB0E0", "#5C8FC2", "#D9A25F", "#9FD39F", "#B9A0D9", "#A9A89F"];
 const JAIL_NAMES = ["Shipments", "Cash", "Grow room bushes", ...OWNED.map((o) => o[1]), "Other"];
-const CARS = ["fukurou_tensa", "longhorn_van", "royal_e", "longhorn_titan", "longhorn_wild", "royal_j", "buletti_soltempra", "romanov_r8"];
+const CARS = ["fukurou_tensa", "longhorn_van", "royal_e", "longhorn_titan", "longhorn_wild", "royal_j", "buletti_soltempra"];
 /// Car upgrade slots: label, picture, parts from the cheapest to the best.
 const CAR_UPS: [string, string, string[]][] = [
   ["ECU", "car-ecu", ["ecu", "improved_ecu", "high_performance_ecu"]], ["Turbo", "car-turbo", ["turbo_kit", "improved_turbo_kit"]],
@@ -426,10 +426,10 @@ const CAR_UPS: [string, string, string[]][] = [
   ["Racing rotor", "car-rotor", ["racing_rotor"]], ["Cargo rack", "car-cargo", ["cargo_rack", "reinforced_cargo_rack"]],
   ["Trunk bags", "car-trunk", ["trunk_bags", "large_trunk_bags", "spacious_trunk_bags"]], ["Police radio", "car-radio", ["police_radio_car"]],
 ];
-/// Trunk bag and cargo rack places per car (metaforge.app vehicle guide; Romanov R8 not listed there, guessed like the Buletti).
+/// Trunk bag and cargo rack places per car (metaforge.app vehicle guide).
 const CAR_SLOTS: Record<string, { trunk: number; cargo: number }> = {
   fukurou_tensa: { trunk: 1, cargo: 1 }, longhorn_van: { trunk: 2, cargo: 3 }, royal_e: { trunk: 1, cargo: 1 }, longhorn_titan: { trunk: 2, cargo: 1 },
-  longhorn_wild: { trunk: 1, cargo: 1 }, royal_j: { trunk: 3, cargo: 2 }, buletti_soltempra: { trunk: 1, cargo: 0 }, romanov_r8: { trunk: 1, cargo: 0 },
+  longhorn_wild: { trunk: 1, cargo: 1 }, royal_j: { trunk: 3, cargo: 2 }, buletti_soltempra: { trunk: 1, cargo: 0 },
 };
 /// How many of a part the car takes: every trunk bag and cargo rack place is filled.
 function carCount(car: string | undefined, slot: string): number {
@@ -614,6 +614,8 @@ function pageJail(): string {
     section("Alarm", ["alarm_system_whole_location", "alarm_system_owner_only", "clan_alarm_system"], (ids) => pick(ids, { alarm_system_whole_location: "Whole location", alarm_system_owner_only: "Owner only", clan_alarm_system: "Clan" }, "alarm")),
     section("Garage", ["car_lift", "car_garage", "large_car_garage"], (ids) => pick(ids, {}, "garage")),
     section("Buildings", ["workshop", "warehouse", "helipad"], (ids) => many(ids)),
+    // The Romanov R8 is the helicopter: it goes with the helipad, not in the car slot.
+    section("Helicopter", ["romanov_r8"], (ids) => many(ids)),
     section("Land plot", ["land_plot_title_district_1", "land_plot_title_district_2", "land_plot_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "land")),
     section("Settlement title", ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "settle")),
   ].filter(Boolean).join("");
