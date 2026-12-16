@@ -4,6 +4,7 @@ import { pageRuns, startRecap } from "./runs";
 import { onNoteInput, postIssue, saveReport, statusCard, updateBadge } from "./health";
 import { pageSetup, setupGo, setupStep, SETUP_VERSION } from "./setup";
 import { enableTabDrag, isDragging, loadOrder } from "./taborder";
+import shipmentList from "../../crates/core/data/shipments.json";
 import type { AppState, Bush, GrowRoom, GrowTable, PeekKey, RaidTarget, RunsView, SetProgress, Snapshot, TableSummary, Tier, Tiers, TimerKey } from "./types";
 
 // The window is a thin view. All numbers come from the Rust side (crates/core);
@@ -406,37 +407,314 @@ function pageCollections(): string {
   </div>`;
 }
 
-const JAIL_FIELDS: [keyof AppState["jail"], string, string][] = [
-  ["shipments", "Shipments researched", "in full"], ["cash", "Cash and bank", "in full"], ["property", "Property and buildings", "at 40%"],
-  ["land", "Land plot", "at 40%"], ["cars", "Cars", "at 40%"], ["fuses", "Fuses", "at 40%"],
+interface Shipment { id: string; name: string; branch: string; research: number; buy: number; level: number; sentence?: number; requires?: string; owned?: string; tile: string }
+const SHIPMENTS = shipmentList as Shipment[];
+const SHIP = new Map(SHIPMENTS.map((x) => [x.id, x]));
+/// Branches in the order the game's shipments screen shows them, left to right.
+const BRANCHES = ["Documents", "Vehicles", "Construction", "Furnishings", "Weapons", "Production", "Gear", "Gadgets"];
+/// Groups of owned things, in the order of `summary.jail.parts` from its fourth entry.
+const OWNED: [string, string][] = [["base", "Base"], ["security", "Fuses and alarms"], ["cars", "Cars"], ["car_parts", "Car parts"],
+  ["titles", "Land and settlement titles"], ["production", "Grow room and lab"], ["furniture", "Furniture"]];
+/// Colours and names of the jail time sources, in the order of `summary.jail.parts`.
+const JAIL_COLOURS = ["#F2B72E", "#ECEBE6", "#60DC80", "#C48CFF", "#E07F7F", "#7FB0E0", "#5C8FC2", "#D9A25F", "#9FD39F", "#B9A0D9", "#A9A89F"];
+const JAIL_NAMES = ["Shipments", "Cash", "Grow room bushes", ...OWNED.map((o) => o[1]), "Other"];
+const CARS = ["fukurou_tensa", "longhorn_van", "royal_e", "longhorn_titan", "longhorn_wild", "royal_j", "buletti_soltempra"];
+/// Car upgrade slots: label, picture, parts from the cheapest to the best.
+const CAR_UPS: [string, string, string[]][] = [
+  ["ECU", "car-ecu", ["ecu", "improved_ecu", "high_performance_ecu"]], ["Turbo", "car-turbo", ["turbo_kit", "improved_turbo_kit"]],
+  ["Intercooler", "car-cooling", ["intercooler", "improved_intercooler"]], ["Steering", "car-steering", ["steering_rack", "reinforced_steering_rack"]],
+  ["Racing rotor", "car-rotor", ["racing_rotor"]], ["Cargo rack", "car-cargo", ["cargo_rack", "reinforced_cargo_rack"]],
+  ["Trunk bags", "car-trunk", ["trunk_bags", "large_trunk_bags", "spacious_trunk_bags"]], ["Police radio", "car-radio", ["police_radio_car"]],
 ];
+/// Trunk bag and cargo rack places per car (metaforge.app vehicle guide).
+const CAR_SLOTS: Record<string, { trunk: number; cargo: number }> = {
+  fukurou_tensa: { trunk: 1, cargo: 1 }, longhorn_van: { trunk: 2, cargo: 3 }, royal_e: { trunk: 1, cargo: 1 }, longhorn_titan: { trunk: 2, cargo: 1 },
+  longhorn_wild: { trunk: 1, cargo: 1 }, royal_j: { trunk: 3, cargo: 2 }, buletti_soltempra: { trunk: 1, cargo: 0 },
+};
+/// How many of a part the car takes: every trunk bag and cargo rack place is filled.
+function carCount(car: string | undefined, slot: string): number {
+  const c = car ? CAR_SLOTS[car] : undefined;
+  if (!c) return 0;
+  return slot === "Trunk bags" ? c.trunk : slot === "Cargo rack" ? c.cargo : 1;
+}
+/// Keeps parts in step with the car: right counts, nothing without a car.
+function fitCarParts(o: Record<string, number>) {
+  const car = CARS.find((id) => (o[id] ?? 0) > 0);
+  for (const [slot, , ids] of CAR_UPS) for (const id of ids) {
+    if (!o[id]) continue;
+    const n = carCount(car, slot);
+    if (n) o[id] = n; else delete o[id];
+  }
+}
+const RARITY = ["Uncommon", "Epic", "Legendary"];
+const REACTORS = ["chemical_reactor_uncommon", "chemical_reactor_epic", "chemical_reactor_legendary"];
+const FREEZERS = ["industrial_freezer_uncommon", "industrial_freezer_epic", "industrial_freezer_legendary"];
+const TIER_LABEL: Record<string, string> = Object.fromEntries([...REACTORS, ...FREEZERS].map((id, i) => [id, RARITY[i % 3]]));
+/// Raid target behind each owned building, for its fuse places (Raid page numbers).
+const FUSE_HOLDERS: Record<string, string> = {
+  trailer: "home_1", small_house: "home_2", mesh_fence: "wall_2", metal_fence: "wall_3", concrete_fence: "wall_4",
+  car_garage: "car_garage_1", large_car_garage: "car_garage_2", warehouse: "storage_building_1", workshop: "workshop_building_1",
+  grow_room: "narco_farm_1", chemical_laboratory: "meth_lab_1",
+};
+/// The most fuses the owned buildings take: home, one fence panel, garage and the other buildings.
+function fuseMax(o: Record<string, number>): number {
+  const n = Object.entries(FUSE_HOLDERS).reduce((a, [id, t]) => a + ((o[id] ?? 0) > 0 ? findTarget(t)?.fuse_slots ?? 0 : 0), 0);
+  return Math.max(1, n);
+}
+let carMenu = "";
+const FUSES = ["electronic_fuse_uncommon", "electronic_fuse_epic", "electronic_fuse_legendary"];
+/// Pick-one groups: owning one of them means owning none of the others.
+const OWN_GROUPS: Record<string, string[]> = {
+  home: ["trailer", "small_house"], fence: ["mesh_fence", "metal_fence", "concrete_fence"], fuse: FUSES,
+  alarm: ["alarm_system_whole_location", "alarm_system_owner_only", "clan_alarm_system"], garage: ["car_lift", "car_garage", "large_car_garage"],
+  land: ["land_plot_title_district_1", "land_plot_title_district_2", "land_plot_title_district_3"],
+  settle: ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"],
+  car: CARS,
+  reactor: REACTORS,
+  freezer: FREEZERS,
+};
+/// Game pictures for owned things, by shipment id (file names in the app's game-art folder).
+const OWN_ART: Record<string, string> = {
+  trailer: "home-1", small_house: "home-2", mesh_fence: "wall-2", metal_fence: "wall-3", concrete_fence: "wall-4",
+  electronic_fuse_uncommon: "fuse", electronic_fuse_epic: "fuse-2", electronic_fuse_legendary: "fuse-3",
+  alarm_system_whole_location: "location-alarm-1", alarm_system_owner_only: "personal-alarm-1", clan_alarm_system: "clan-alarm-1",
+  car_lift: "carlift-1", car_garage: "car-garage-1", large_car_garage: "car-garage-2", workshop: "workshop-building-1", warehouse: "storage-building-1", helipad: "helicopter-garage-1",
+  land_plot_title_district_1: "plot-sale-1", land_plot_title_district_2: "plot-sale-2", land_plot_title_district_3: "plot-sale-3",
+  settlement_title_district_1: "settlement-sale-1", settlement_title_district_2: "settlement-sale-2", settlement_title_district_3: "settlement-sale-3",
+  fukurou_tensa: "fukurou-tensa", royal_e: "royal-e", longhorn_wild: "longhorn-wild", buletti_soltempra: "buletti-soltempra",
+  longhorn_van: "longhorn-van", longhorn_titan: "longhorn-titan", royal_j: "royal-j", romanov_r8: "romanov-r8",
+};
 
-/// Colours of the jail time sources, in the order of `summary.jail.parts`.
-const JAIL_COLOURS = ["#F2B72E", "#ECEBE6", "#60DC80", "#C48CFF", "#7FB0E0", "#E07F7F", "#A9A89F"];
-const JAIL_PART: Record<string, number> = { shipments: 0, cash: 1, property: 3, land: 4, cars: 5, fuses: 6 };
+/// Shipments researched, with what each needs; or not, with everything that needs it.
+function research(j: AppState["jail"], id: string, on: boolean) {
+  const set = new Set(j.researched);
+  const add = (i?: string) => { for (let x = i ? SHIP.get(i) : undefined; x && !set.has(x.id); x = x.requires ? SHIP.get(x.requires) : undefined) set.add(x.id); };
+  const drop = (i: string) => { if (set.delete(i)) SHIPMENTS.filter((x) => x.requires === i).forEach((x) => drop(x.id)); };
+  if (on) add(id); else drop(id);
+  j.researched = [...set];
+}
+
+/// The shipments screen as the game draws it, at the game's own spots (2560x1440 view).
+const SHIP_TOP = 40, SHIP_H = 1330;
+const tileXY = (t: string) => {
+  const r = t.charCodeAt(0), col = Number(t.slice(1));
+  const y = r >= 97 ? 88 + 96 * (r - 97) : 856 + 96 * (r - 65);
+  return [10 + 32 * col, y - SHIP_TOP] as const;
+};
+/// Branch picture spots on the middle line, for when the game's own picture is not saved yet.
+const BRANCH_X: Record<string, number> = { Documents: 202, Vehicles: 392, Construction: 616, Furnishings: 1128, Weapons: 1416, Production: 1768, Gear: 2056, Gadgets: 2344 };
+let shipZoom = 1;
+let shipTiles: Record<string, string> = {};
+let shipTilesAt = -1;
+
+function shipMap(done: Set<string>): string {
+  const mid = 660 - SHIP_TOP;
+  const lines = SHIPMENTS.map((x) => {
+    const [cx, cy] = tileXY(x.tile);
+    const up = cy < mid;
+    if (!x.requires) return `M${cx} ${cy + (up ? 27 : -27)}V${up ? 520 - SHIP_TOP : 800 - SHIP_TOP}`;
+    const [px, py] = tileXY(SHIP.get(x.requires)!.tile);
+    const turn = up ? cy + 48 : cy - 48;
+    return `M${px} ${py + (up ? -27 : 27)}V${turn}H${cx}V${cy + (up ? 27 : -27)}`;
+  }).join("");
+  const middle = shipTiles.middle
+    ? `<img class="smid" src="${shipTiles.middle}" alt="" draggable="false">`
+    : `<div class="smid plain"></div>${Object.entries(BRANCH_X).map(([b, x]) => `<span class="slab" style="left:${x - 80}px">${b}</span>`).join("")}`;
+  const tiles = SHIPMENTS.map((x) => {
+    const [cx, cy] = tileXY(x.tile);
+    const state = done.has(x.id) ? "done" : !x.requires || done.has(x.requires) ? "next" : "locked";
+    // The game's own picture for it; else the tile cut from the last screen read; else its name.
+    const art = icons[`ship-${x.id.replace(/_/g, "-")}`], crop = !art && shipTiles[x.id];
+    const pic = art ? `<img class="ico" src="${art}" alt="" draggable="false"><i>${ROMAN[x.level - 1] ?? ""}</i>`
+      : crop ? `<img src="${crop}" alt="" draggable="false">` : `<span>${x.name.replace(/ · /, " ")}</span>`;
+    return `<button class="stile ${state}${crop ? " pic" : ""}" style="left:${cx - 27}px;top:${cy - 27}px" aria-pressed="${state === "done"}" data-a="jail-ship" data-k="${x.id}"
+      title="${x.name} · ${x.research ? money(x.research) : "free"}${x.sentence ? ` · needs ${x.sentence} years` : ""}">${pic}</button>`;
+  }).join("");
+  return `<div class="shipview"><div class="shipcanvas"><div class="shipinner">${middle}<svg class="slines" viewBox="0 0 2560 ${SHIP_H}" aria-hidden="true"><path d="${lines}"/></svg>${tiles}</div></div></div>`;
+}
+
+/// Sizes the shipments map to its box: zoom 1 fits the whole tree, higher zooms in.
+function fitShip() {
+  const view = document.querySelector<HTMLElement>(".shipview");
+  if (!view) return;
+  const scale = (view.clientWidth / 2560) * shipZoom;
+  const canvas = view.firstElementChild as HTMLElement, inner = canvas.firstElementChild as HTMLElement;
+  canvas.style.width = `${2560 * scale}px`;
+  canvas.style.height = `${SHIP_H * scale}px`;
+  inner.style.transform = `scale(${scale})`;
+}
+
+/// Wheel zooms around the cursor; dragging the map pans it like the game's screen.
+function zoomShipAt(view: HTMLElement, next: number, cx: number, cy: number) {
+  const old = shipZoom;
+  shipZoom = Math.min(4, Math.max(1, next));
+  const k = shipZoom / old, r = view.getBoundingClientRect();
+  const x = view.scrollLeft + cx - r.left, y = view.scrollTop + cy - r.top;
+  fitShip();
+  view.scrollLeft = x * k - (cx - r.left);
+  view.scrollTop = y * k - (cy - r.top);
+}
+document.addEventListener("wheel", (e) => {
+  const view = (e.target as HTMLElement).closest?.<HTMLElement>(".shipview");
+  if (!view) return;
+  e.preventDefault();
+  zoomShipAt(view, shipZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
+}, { passive: false });
+let shipDrag: { view: HTMLElement; x: number; y: number; moved: boolean } | null = null;
+document.addEventListener("pointerdown", (e) => {
+  const view = (e.target as HTMLElement).closest?.<HTMLElement>(".shipview");
+  if (view && e.button === 0) shipDrag = { view, x: e.clientX, y: e.clientY, moved: false };
+});
+document.addEventListener("pointermove", (e) => {
+  if (!shipDrag) return;
+  const dx = e.clientX - shipDrag.x, dy = e.clientY - shipDrag.y;
+  if (!shipDrag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+  shipDrag.moved = true;
+  shipDrag.view.classList.add("dragging");
+  shipDrag.view.scrollLeft -= dx;
+  shipDrag.view.scrollTop -= dy;
+  shipDrag.x = e.clientX;
+  shipDrag.y = e.clientY;
+});
+document.addEventListener("pointerup", () => {
+  if (shipDrag?.moved) {
+    shipDrag.view.classList.remove("dragging");
+    // swallow the click that ends a drag so it does not toggle a tile
+    document.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
+  }
+  shipDrag = null;
+});
+
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && carMenu) { carMenu = ""; render(); } });
+
+function loadShipTiles() {
+  if (shipTilesAt === snap.state.jail.read_ms) return;
+  shipTilesAt = snap.state.jail.read_ms;
+  void invoke<Record<string, string>>("ship_tiles").then((m) => { shipTiles = m; if (tab === "Jail time") render(); }, () => {});
+}
 
 function pageJail(): string {
-  const j = snap.state.jail, s = snap.summary.jail;
+  const j = snap.state.jail, s = snap.summary.jail, done = new Set(j.researched);
   const dot = (i: number) => `<span class="dot" aria-hidden="true" style="background:${JAIL_COLOURS[i]}"></span>`;
-  const fields = JAIL_FIELDS.map(([k, label, help]) =>
-    `<label class="row"><span class="mid wrap">${dot(JAIL_PART[k])}<span>${label} <span class="muted">${help}</span></span></span>
-      <input type="number" min="0" step="5000" value="${j[k]}" data-c="jail" data-k="${k}"></label>`).join("");
+  const reads = snap.state.settings.read_shipments;
+  const status = !reads ? "Tick what you have researched." : j.read_ms ? `Read from the game ${ago(j.read_ms)}.` : "Open the shipments screen in game and this fills itself in.";
+  const branchStats = BRANCHES.map((b) => {
+    const all = SHIPMENTS.filter((x) => x.branch === b), n = all.filter((x) => done.has(x.id)).length;
+    return `<span class="bstat"><span>${b}</span><span class="num">${n}/${all.length}</span></span>`;
+  }).join("");
+  const has = (id: string) => (j.owned[id] ?? 0) > 0;
+  const name = (id: string) => SHIP.get(id)?.name.replace(/ · /, " ") ?? id;
+  /// A picture tile that is on or off. `one` names the pick-one group it belongs to.
+  const tile = (id: string, label: string, one = "", cls = "") =>
+    `<button class="tier own ${cls}" aria-pressed="${has(id)}" data-a="jail-pick" data-k="${id}" data-g="${one}" title="${name(id)} · ${money(SHIP.get(id)?.buy ?? 0)}">
+      <span class="art">${icon(OWN_ART[id] ?? `ship-${id.replace(/_/g, "-")}`)}${(j.owned[id] ?? 0) > 1 ? `<span class="cnt">×${j.owned[id]}</span>` : ""}</span><span>${label}</span></button>`;
+  const section = (title: string, ids: string[], body: (ids: string[]) => string, part = -1) => {
+    const shown = ids;
+    const value = part >= 0 ? s.parts[part] : shown.reduce((a, id) => a + (j.owned[id] ?? 0) * (SHIP.get(id)?.buy ?? 0) * 0.4, 0);
+    return `<div class="osec"><div class="row"><span class="hd">${title}</span><span class="muted num">${value ? money(value) : ""}</span></div>${body(shown)}</div>`;
+  };
+  const pick = (ids: string[], labels: Record<string, string>, group: string, rar = false) =>
+    `<div class="otiles">${ids.map((id, i) => tile(id, labels[id] ?? name(id), group, rar ? `t${i + 1}` : "")).join("")}</div>`;
+  const many = (ids: string[], short: (id: string) => string = name) => `<div class="otiles">${ids.map((id) => tile(id, short(id))).join("")}</div>`;
+  const fuseLevel = FUSES.find(has);
+  const fuses = section("Fuses", FUSES, (ids) => pick(ids, { electronic_fuse_uncommon: "Uncommon", electronic_fuse_epic: "Epic", electronic_fuse_legendary: "Legendary" }, "fuse", true) +
+    (fuseLevel ? `<div class="row"><span>How many</span><span class="step">
+      <button class="btn" aria-label="Fewer fuses" data-a="jail-own" data-k="${fuseLevel}" data-n="-1">−</button><span class="num">${j.owned[fuseLevel]}</span>
+      <button class="btn" aria-label="More fuses" data-a="jail-own" data-k="${fuseLevel}" data-n="1">+</button></span></div>` : ""));
+  const groups = [
+    section("Home", ["trailer", "small_house"], (ids) => pick(ids, {}, "home")),
+    section("Fence", ["mesh_fence", "metal_fence", "concrete_fence"], (ids) => pick(ids, { mesh_fence: "Mesh", metal_fence: "Metal", concrete_fence: "Concrete" }, "fence")),
+    fuses,
+    section("Alarm", ["alarm_system_whole_location", "alarm_system_owner_only", "clan_alarm_system"], (ids) => pick(ids, { alarm_system_whole_location: "Whole location", alarm_system_owner_only: "Owner only", clan_alarm_system: "Clan" }, "alarm")),
+    section("Garage", ["car_lift", "car_garage", "large_car_garage"], (ids) => pick(ids, {}, "garage")),
+    section("Buildings", ["workshop", "warehouse", "helipad"], (ids) => many(ids)),
+    // The Romanov R8 is the helicopter: it goes with the helipad, not in the car slot.
+    section("Helicopter", ["romanov_r8"], (ids) => many(ids)),
+    section("Land plot", ["land_plot_title_district_1", "land_plot_title_district_2", "land_plot_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "land")),
+    section("Reactor", REACTORS, (ids) => pick(ids, TIER_LABEL, "reactor", true)),
+    section("Freezer", FREEZERS, (ids) => pick(ids, TIER_LABEL, "freezer", true)),
+    section("Settlement title", ["settlement_title_district_1", "settlement_title_district_2", "settlement_title_district_3"], (ids) => pick(ids, Object.fromEntries(ids.map((id) => [id, `District ${id.slice(-1)}`])), "settle")),
+  ].filter(Boolean).join("");
+  const carId = CARS.find(has);
+  const lvOf = (id?: string) => (id ? SHIP.get(id)?.level ?? 1 : 0);
+  /// A slot tile: picture on its tier colour, opens its picker.
+  const slot = (key: string, art: string, label: string, sub: string, lv: number, extra = "") =>
+    `<button class="tier own slot ${lv ? `t${lv}` : "none"}" aria-pressed="${carMenu === key}" aria-expanded="${carMenu === key}" data-a="car-menu" data-k="${key}" title="${label}">
+      <span class="art">${icon(art)}${extra}</span><span>${label}</span><span class="sub">${sub}</span></button>`;
+  const opt = (action: string, group: string, id: string, art: string, label: string, sub: string, lv: number, on: boolean) =>
+    `<button class="tier own ${lv ? `t${lv}` : "none"}" aria-pressed="${on}" data-a="${action}" data-k="${id}" data-g="${group}">
+      <span class="art">${icon(art)}</span><span>${label}</span><span class="sub">${sub}</span></button>`;
+  const ups = carId ? CAR_UPS.filter(([lbl]) => carCount(carId, lbl) > 0) : [];
+  const tiles = [slot("car", OWN_ART[carId ?? ""] ?? "", carId ? name(carId) : "Pick a car", carId ? money((SHIP.get(carId)?.buy ?? 0)) : "", 0)]
+    .concat(ups.map(([lbl, art, ids]) => {
+      const on = ids.find(has), n = carCount(carId, lbl);
+      return slot(lbl, art, lbl, on ? RARITY[lvOf(on) - 1] : "None", lvOf(on), n > 1 ? `<span class="cnt">×${n}</span>` : "");
+    })).join("");
+  let menu = "";
+  if (carMenu === "car") {
+    menu = [opt("jail-car", "", "", "", "No car", "", 0, !carId)].concat(CARS.map((id) => opt("jail-car", "", id, OWN_ART[id] ?? "", name(id), money(SHIP.get(id)?.buy ?? 0), 0, id === carId))).join("");
+  } else if (carId) {
+    const u = ups.find((x) => x[0] === carMenu);
+    if (u) {
+      const [lbl, art, ids] = u, n = carCount(carId, lbl);
+      menu = [opt("jail-up", lbl, "", art, "None", "", 0, !ids.some(has))]
+        .concat(ids.map((id) => opt("jail-up", lbl, id, art, RARITY[lvOf(id) - 1], `${name(id)} · ${money((SHIP.get(id)?.buy ?? 0) * n)}${n > 1 ? ` for ${n}` : ""}`, lvOf(id), has(id)))).join("");
+    }
+  }
+  const car = `<div class="osec"><div class="row"><span class="hd">Car</span><span class="muted num">${s.parts[5] + s.parts[6] ? money(s.parts[5] + s.parts[6]) : ""}</span></div>
+    <div class="otiles carslots">${tiles}</div>
+    ${menu ? `<div class="carmenu otiles">${menu}</div>` : ""}</div>`;
+  const wide = [
+    car,
+    section("Grow room", ["grow_room", "grow_table", "fan", "water_pump", "uv_lamp"], (ids) => many(ids)),
+    section("Chem lab", ["chemical_laboratory", "lab_table", "laboratory_scales", "industrial_engine", "industrial_thermometer", "chemical_converter", "improved_evaporator", "quality_refrigerant"], (ids) => many(ids)),
+    `<div><button class="btn" data-a="jail-fill-prod">Copy from Grow room and Chem Lab pages</button></div>`,
+  ].filter(Boolean).join("");
   const next = s.capped ? "At the 40 year cap." : `${money(s.to_next_year ?? 0)} more adds a year.`;
   const total = s.parts.reduce((a, b) => a + b, 0) || 1;
-  const NAMES = ["Shipments", "Cash and bank", "Grow room bushes", "Property", "Land", "Cars", "Fuses"];
-  const bar = s.parts.map((v, i) => v > 0 ? `<div style="width:${(100 * v) / total}%;background:${JAIL_COLOURS[i]}" title="${NAMES[i]} ${money(v)}"></div>` : "").join("");
+  const bar = s.parts.map((v, i) => v > 0 ? `<div style="width:${(100 * v) / total}%;background:${JAIL_COLOURS[i]}" title="${JAIL_NAMES[i]} ${money(v)}"></div>` : "").join("");
+  const legend = s.parts.map((v, i) => v > 0 ? `<div class="row"><span class="mid wrap">${dot(i)}<span>${JAIL_NAMES[i]}</span></span><span class="num">${money(v)}</span></div>` : "").join("");
   return `<div class="split">
-    <section class="card main"><h2>What you own</h2>${fields}
-      ${sw(`<span class="mid wrap">${dot(2)}<span>Add grow room bushes <span class="muted">in full, ${money(snap.summary.grow.bush_value)}</span></span></span>`, j.include_grow_room, "jail-grow")}</section>
+    <div class="main">
+      <section class="card"><div class="row"><h2>Shipments researched</h2><span class="wrap mid"><span class="muted">${status}</span>
+          <span class="step"><button class="btn" aria-label="Zoom out" data-a="ship-zoom" data-n="-1">−</button><button class="btn" aria-label="Fit" data-a="ship-zoom" data-n="0">Fit</button><button class="btn" aria-label="Zoom in" data-a="ship-zoom" data-n="1">+</button></span></span></div>
+        ${shipMap(done)}
+        <div class="wrap bstats">${branchStats}</div></section>
+      <section class="card"><h2>Property <span class="muted">counts at 40% of price</span></h2>
+        <div class="osecs">${groups}</div>${wide}</section>
+      <section class="card"><h2>Cash and the rest</h2>
+        <label class="row"><span class="mid wrap">${dot(1)}<span>Cash <span class="muted">in full</span></span></span>
+          <input type="number" min="0" step="10000" value="${j.cash}" data-c="jail" data-k="cash"></label>
+        <label class="row"><span class="mid wrap">${dot(10)}<span>Anything else bought <span class="muted">at 40%</span></span></span>
+          <input type="number" min="0" step="10000" value="${j.other}" data-c="jail" data-k="other"></label>
+        ${sw(`<span class="mid wrap">${dot(2)}<span>Add grow room bushes <span class="muted">in full, ${money(snap.summary.grow.bush_value)}</span></span></span>`, j.include_grow_room, "jail-grow")}</section>
+    </div>
     <section class="card side">
       <div class="muted">Jail time if caught</div>
       <div class="num big gold">${s.years} ${s.years === 1 ? "year" : "years"}</div>
-      ${s.counted > 0 ? `<div class="bar jail" role="img" aria-label="Share of counted value by source: ${s.parts.map((v, i) => v > 0 ? `${NAMES[i]} ${Math.round((100 * v) / total)}%` : "").filter(Boolean).join(", ")}">${bar}</div>` : ""}
+      ${s.counted > 0 ? `<div class="bar jail" role="img" aria-label="Share of counted value by source: ${s.parts.map((v, i) => v > 0 ? `${JAIL_NAMES[i]} ${Math.round((100 * v) / total)}%` : "").filter(Boolean).join(", ")}">${bar}</div>` : ""}
+      ${legend}
       ${stat("Counted value", money(s.counted))}
       <div>${next}</div>
-      <div class="muted">Community formula, not confirmed by the game: 1 year per $500,000, 40 year cap.</div>
+      <div class="muted">Community formula and prices, not confirmed by the game: 1 year per $500,000, 40 year cap per state.</div>
     </section>
   </div>`;
+}
+
+/// Sets the grow room and lab counts from the Grow room and Chem Lab pages.
+function fillProduction(st: AppState) {
+  const own = st.jail.owned, set = (id: string, n: number) => { if (n > 0) own[id] = n; else delete own[id]; };
+  const tables = st.grow_rooms.flatMap((r) => r.tables), l = st.lab;
+  set("grow_room", st.grow_rooms.filter((r) => r.tables.length).length);
+  set("grow_table", tables.length);
+  set("fan", tables.filter((t) => t.fan).length);
+  set("water_pump", tables.filter((t) => t.water_pump).length);
+  set("uv_lamp", tables.filter((t) => t.uv_lamp).length);
+  const tier = ["uncommon", "epic", "legendary"];
+  tier.forEach((t, i) => { set(`chemical_reactor_${t}`, l.reactor_tier === i + 1 ? 1 : 0); set(`industrial_freezer_${t}`, l.freezer_tier === i + 1 ? 1 : 0); });
+  set("chemical_laboratory", 1); set("lab_table", 1);
+  set("industrial_engine", l.mixing_engine ? 1 : 0); set("industrial_thermometer", l.thermometer ? 1 : 0); set("chemical_converter", l.converter ? 1 : 0);
+  set("laboratory_scales", l.scales ? 1 : 0); set("improved_evaporator", l.evaporator ? 1 : 0); set("quality_refrigerant", l.refrigerant ? 1 : 0);
 }
 
 // ---------- raid ----------
@@ -548,6 +826,7 @@ function pageSettings(): string {
       ${sw("Chem Lab timers", st.chem_lab_timers, "set", "chem_lab_timers")}
       ${sw("Settlement tax timer", st.tax_timer, "set", "tax_timer")}
       ${sw("Raid page (decoder calculator)", st.raid_page, "set", "raid_page")}
+      ${sw("Read researched shipments from the game", st.read_shipments, "set", "read_shipments")}
       ${sw(`${key("Alt")}+${key("F")} hides boxes, ${key("Alt")}+${key("G")} hides timers`, st.hotkeys, "set", "hotkeys")}
       ${hidden.map((h) => `<div class="muted">${h}</div>`).join("")}
     </section>
@@ -625,7 +904,14 @@ function render() {
   const active = document.activeElement;
   if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && $("page").contains(active)) return;
   const at = setupStep();
+  const sv = document.querySelector<HTMLElement>(".shipview"), keep = sv ? [sv.scrollLeft, sv.scrollTop] : null, pageY = window.scrollY;
+  if (!setup && tab === "Jail time") loadShipTiles();
   $("page").innerHTML = setup ? pageSetup(snap, SETUP_PARTS) : PAGES[tab]();
+  fitShip();
+  const nv = document.querySelector<HTMLElement>(".shipview");
+  if (nv && keep) [nv.scrollLeft, nv.scrollTop] = keep;
+  // The new page is briefly shorter while the map sizes itself, which would drop the window to the top.
+  if (!setup) window.scrollTo(0, pageY);
   // A new step starts at the top, not where the last one was scrolled to.
   if (setup && at !== shownStep) window.scrollTo(0, 0);
   shownStep = setup ? at : -1;
@@ -690,6 +976,41 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     if (k >= 0) p.fuses[k] = findTarget(p.target)?.fuse_slots ?? 0;
   }),
   "jail-grow": () => edit((s) => { s.jail.include_grow_room = !s.jail.include_grow_room; }),
+  "jail-ship": (d) => edit((s) => research(s.jail, d.k!, !s.jail.researched.includes(d.k!))),
+  "jail-own": (d) => edit((s) => {
+    const o = s.jail.owned, cur = o[d.k!] ?? 0, up = Number(d.n) > 0;
+    // Shift-click jumps to the most fuses your buildings take, or down to one.
+    const n = d.shift ? (up ? Math.max(cur, fuseMax(o)) : Math.min(cur, 1)) : Math.max(0, Math.min(999, cur + Number(d.n)));
+    if (n) o[d.k!] = n; else delete o[d.k!];
+  }),
+  "jail-pick": (d) => edit((s) => {
+    const o = s.jail.owned, id = d.k!, on = (o[id] ?? 0) > 0;
+    const count = Object.values(o).length ? Math.max(...FUSES.map((f) => o[f] ?? 0)) : 0;
+    for (const other of OWN_GROUPS[d.g ?? ""] ?? []) delete o[other];
+    if (on && !d.shift) delete o[id];
+    // A new fuse level keeps the count; shift-click fills every fuse place.
+    else o[id] = FUSES.includes(id) ? (d.shift ? fuseMax(o) : Math.max(1, count)) : 1;
+    fitCarParts(o);
+  }),
+  "jail-fill-prod": () => edit(fillProduction),
+  "jail-up": (d) => { carMenu = ""; edit((s) => {
+    const ids = CAR_UPS.find((u) => u[0] === d.g)?.[2] ?? [];
+    for (const id of ids) delete s.jail.owned[id];
+    if (d.k) s.jail.owned[d.k] = 1;
+    fitCarParts(s.jail.owned);
+  }); },
+  "jail-car": (d) => { carMenu = ""; edit((s) => {
+    for (const id of CARS) delete s.jail.owned[id];
+    if (d.k) s.jail.owned[d.k] = 1;
+    fitCarParts(s.jail.owned);
+  }); },
+  "car-menu": (d) => { carMenu = carMenu === d.k ? "" : d.k!; render(); },
+  "ship-zoom": (d) => {
+    const n = Number(d.n), view = document.querySelector<HTMLElement>(".shipview");
+    if (!view) return;
+    const r = view.getBoundingClientRect();
+    zoomShipAt(view, n === 0 ? 1 : shipZoom * (n > 0 ? 1.5 : 1 / 1.5), r.left + r.width / 2, r.top + r.height / 2);
+  },
   "tier-toggle": (d) => edit((s) => { const t = d.k as Tier, h = s.settings.hidden_tiers; s.settings.hidden_tiers = h.includes(t) ? h.filter((x) => x !== t) : [...h, t]; }),
   "tier-show": (d) => edit((s) => { s.settings.hidden_tiers = s.settings.hidden_tiers.filter((x) => x !== d.k); }),
   "set-hide": (d) => edit((s) => { const n = Number(d.n); if (!s.settings.hidden_sets.includes(n)) s.settings.hidden_sets.push(n); }),
@@ -737,7 +1058,7 @@ async function installUpdate() {
 
 document.addEventListener("click", (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>("[data-a]");
-  if (el) actions[el.dataset.a!]?.(el.dataset);
+  if (el) actions[el.dataset.a!]?.({ ...el.dataset, shift: e.shiftKey ? "1" : "" });
 });
 
 document.addEventListener("input", (e) => {
@@ -758,7 +1079,7 @@ document.addEventListener("change", (e) => {
     el.blur();
     edit((s) => { s.raid.owned[k] = Math.min(9999, Math.max(0, Math.floor(Number(el.value) || 0))); });
   } else if (el.dataset?.c === "jail") {
-    const k = el.dataset.k as "shipments" | "property" | "land" | "cars" | "fuses" | "cash";
+    const k = el.dataset.k as "cash" | "other";
     el.blur();
     edit((s) => { s.jail[k] = Math.max(0, Number(el.value) || 0); });
   }

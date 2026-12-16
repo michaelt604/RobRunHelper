@@ -11,7 +11,7 @@ export interface LabSetup {
   reactor_tier: number; freezer_tier: number; regular_reagents: number; quality_reagents: number;
   mixing_engine: boolean; thermometer: boolean; converter: boolean; scales: boolean; evaporator: boolean; refrigerant: boolean;
 }
-export interface JailInputs { shipments: number; property: number; land: number; cars: number; fuses: number; cash: number; include_grow_room: boolean }
+export interface JailInputs { researched: string[]; owned: Record<string, number>; cash: number; other: number; include_grow_room: boolean; read_ms: number }
 /** Uncommon, epic, legendary. */
 export type Tiers = [number, number, number];
 export interface PlanTarget { target: string; fuses: Tiers }
@@ -28,7 +28,7 @@ export interface Settings {
   start_mode: "game" | "windows" | "manual"; overlay_enabled: boolean; highlight: RarityFilter; box_style: "outline" | "corners"; box_thickness: number;
   auto_timers: boolean; notify_on_finish: boolean; sound_on_finish: boolean; hotkeys: boolean; auto_update: boolean;
   run_log: boolean; run_value: boolean; session_recap: boolean; hotkey_peek: boolean; peek_key: PeekKey;
-  timer_pills: boolean; pill_size: "small" | "normal" | "large"; chem_lab_timers: boolean; tax_timer: boolean; raid_page: boolean;
+  timer_pills: boolean; pill_size: "small" | "normal" | "large"; chem_lab_timers: boolean; tax_timer: boolean; raid_page: boolean; read_shipments: boolean;
   hidden_tiers: Tier[]; hidden_sets: number[];
 }
 export type PeekKey = "left_alt" | "right_alt" | "caps_lock" | "grave" | "f2" | "f3" | "f4" | "mouse4" | "mouse5";
@@ -53,7 +53,7 @@ export interface Summary {
       evaporator_bonus: number; refrigerant_bonus: number;
     };
   };
-  jail: { counted: number; years: number; capped: boolean; to_next_year: number | null; parts: number[] };
+  jail: { counted: number; years: number; capped: boolean; to_next_year: number | null; parts: number[]; researched: number };
   raid: RaidSummary;
 }
 export interface Problem { key: string; level: "warn" | "note"; title: string; fix: string }
