@@ -19,13 +19,32 @@ pub fn spawn(app: AppHandle) {
         .expect("can start the shipments thread");
 }
 
+#[derive(Default)]
+struct Tally {
+    since: u64,
+    focused: u32,
+    captured: u32,
+    best: (usize, usize),
+}
+
 fn run(app: AppHandle) {
     let mut window = GameWindow::default();
     let mut last: Option<BTreeMap<&'static str, bool>> = None;
     // When a near miss was last logged, so a screen that is almost read says so once a minute at most.
     let mut noted = 0u64;
+    // A summary every five minutes of play, so the log shows whether the watcher runs at all.
+    let mut tally = Tally { since: wall_ms(), ..Tally::default() };
     loop {
         std::thread::sleep(Duration::from_secs(1));
+        if wall_ms().saturating_sub(tally.since) > 300_000 {
+            if tally.focused > 0 {
+                log::line(&format!(
+                    "shipments watcher, last 5 min: game in front {} s, pictures taken {}, best bottom row {} of {}",
+                    tally.focused, tally.captured, tally.best.0, tally.best.1
+                ));
+            }
+            tally = Tally { since: wall_ms(), ..Tally::default() };
+        }
         let ctx = app.state::<AppCtx>();
         if !ctx.state.lock().unwrap().settings.read_shipments {
             last = None;
@@ -35,6 +54,7 @@ fn run(app: AppHandle) {
             last = None;
             continue;
         };
+        tally.focused += 1;
         let (w, h) = (view.client.w as u32, view.client.h as u32);
         let (top, rows) = band(h);
         let strip = Rect {
@@ -48,6 +68,10 @@ fn run(app: AppHandle) {
             continue;
         };
         let (got, all) = band_score(&strip_px, w, h);
+        tally.captured += 1;
+        if got >= tally.best.0 {
+            tally.best = (got, all);
+        }
         if got + 1 < all {
             if got * 2 >= all && wall_ms().saturating_sub(noted) > 60_000 {
                 noted = wall_ms();
